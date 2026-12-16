@@ -1,0 +1,585 @@
+'use strict';
+/* ================= Données ================= */
+const B = window.B, SER = window.SER;
+const ORDER = ['prio','int1','int2','dan1','dan2','stat','obl','ind','pn','feux','sc1','sc2'];
+const SELF = new Set(['feux','sc1','sc2']);           // scènes : auto-évaluation au lieu du QCM
+const SN = Object.keys(SER);
+const IDX = {}, BLK = {};
+ORDER.forEach(b => B[b].x.forEach(it => { IDX[it.k] = it; BLK[it.k] = b; }));
+const ALLK = Object.keys(IDX);
+const INT = [0, 1, 3, 7, 15, 30];                     // jours avant la prochaine révision, par niveau
+const CAP = {10: 1, 25: 2, 45: 3};                    // thèmes nouveaux max. par jour
+const REVMAX = {10: 10, 25: 20, 45: 30};
+const KEY = 'coderoute-v2';
+const JS = ['dim','lun','mar','mer','jeu','ven','sam'];
+const MS = ['janv','févr','mars','avr','mai','juin','juil','août','sept','oct','nov','déc'];
+const $ = id => document.getElementById(id);
+const V = $('view');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ================= Dates ================= */
+const dayNum = (d = new Date()) => Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
+const fromNum = n => { const d = new Date(n * 864e5); return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); };
+const isoOf = n => new Date(n * 864e5).toISOString().slice(0, 10);
+const numOfIso = s => { const [y, m, d] = s.split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d) / 864e5); };
+const fmt = n => { const d = fromNum(n); return JS[d.getDay()] + ' ' + d.getDate() + ' ' + MS[d.getMonth()]; };
+
+/* ================= État ================= */
+function defaults() {
+  return {name: '', exam: null, min: 25, onb: false, tab: 'home', m: {}, learned: {}, days: {}, today: null,
+    ser: {}, exb: {}, serr: {}, hist: [], timer: 10, exT: 5, exOrd: 'lig'};
+}
+function load() {
+  let raw = null; try { raw = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+  const s = Object.assign(defaults(), raw || {});
+  if (!raw) { // reprise de l'ancienne version
+    try {
+      const o = JSON.parse(localStorage.getItem('plan-panneaux-offline'));
+      if (o) {
+        Object.assign(s.ser, o.ser || {}); Object.assign(s.serr, o.serr || {}); Object.assign(s.exb, o.exb || {});
+        Object.keys(o.err || {}).forEach(k => { if (IDX[k]) s.m[k] = {b: 0, n: dayNum(), w: 1, st: 0}; });
+      }
+    } catch (e) {}
+  }
+  return s;
+}
+let S = load();
+function save() { if (S.hist.length > 200) S.hist = S.hist.slice(-200); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+
+/* ================= Mémorisation ================= */
+function answer(k, ok) {
+  const t = dayNum(), m = Object.assign({b: 0, n: 0, w: 0, st: 0}, S.m[k]);
+  if (ok) { m.b = Math.min(m.b + 1, 5); m.st++; } else { m.b = 0; m.st = 0; m.w++; }
+  m.n = t + (ok ? INT[m.b] : 1);
+  S.m[k] = m; S.days[t] = 1; save();
+}
+const lvl = k => S.m[k] ? Math.min(S.m[k].b, 3) / 3 : 0;
+const mastery = ks => ks.length ? ks.reduce((a, k) => a + lvl(k), 0) / ks.length : 0;
+const keysOf = b => B[b].x.map(x => x.k);
+const errKeys = () => ALLK.filter(k => S.m[k] && S.m[k].w > 0 && S.m[k].st < 2);
+const dueKeys = () => { const t = dayNum(); return ALLK.filter(k => S.learned[BLK[k]] != null && S.m[k] && S.m[k].n <= t); };
+const masteredCount = () => ALLK.filter(k => S.m[k] && S.m[k].b >= 3).length;
+function revKeys() {
+  const e = errKeys(), d = dueKeys().filter(k => !e.includes(k));
+  return e.concat(d).slice(0, REVMAX[S.min] || 20);
+}
+function examPart() {
+  const h = S.hist.filter(x => (x.type === 'serie' && !x.part) || x.type === 'exam').slice(-3);
+  return h.length ? h.reduce((a, x) => a + x.ok / x.tot, 0) / h.length : null;
+}
+function readiness() {
+  const sm = mastery(ALLK), ep = examPart();
+  return Math.round(100 * (ep == null ? 0.6 * sm : 0.6 * sm + 0.4 * ep));
+}
+function streak() { let t = dayNum(), n = 0; if (!S.days[t]) t--; while (S.days[t]) { n++; t--; } return n; }
+function weakest() {
+  let best = null, bs = 2;
+  SN.forEach(s => { const v = S.ser[s], r = v == null ? -1 : v / SER[s].length; if (best === null || r < bs) { best = s; bs = r; } });
+  return best;
+}
+const nextSerie = () => SN.find(s => S.ser[s] == null) || weakest();
+
+/* ================= Plan du jour ================= */
+const daysLeft = () => S.exam - dayNum();
+const remaining = () => ORDER.filter(b => S.learned[b] == null);
+function quota() { const r = remaining().length; return r ? Math.ceil(r / Math.max(1, daysLeft() - 2)) : 0; }
+function buildToday(force) {
+  const t = dayNum();
+  if (!force && S.today && S.today.d === t) return;
+  const steps = [], rem = remaining();
+  if (revKeys().length) steps.push({t: 'rev'});
+  rem.slice(0, Math.min(quota(), CAP[S.min])).forEach(b => steps.push({t: 'les', b}));
+  if (S.min >= 45 || !rem.length || daysLeft() <= 7) steps.push({t: 'ser', s: nextSerie()});
+  if (!steps.length) steps.push({t: 'pause'});
+  S.today = {d: t, steps: steps.map(x => Object.assign(x, {done: false}))};
+  save();
+}
+function stepInfo(st) {
+  if (st.t === 'rev') { const n = revKeys().length; return {ic: '↻', t: 'Révisions', d: st.done ? 'Terminé' : n ? n + ' panneau' + (n > 1 ? 'x' : '') + ' à revoir' : 'Rien à revoir'}; }
+  if (st.t === 'les') return {ic: '📖', t: 'Leçon : ' + B[st.b].n, d: B[st.b].x.length + ' panneaux · lecture puis QCM'};
+  if (st.t === 'ser') return {ic: '🎬', t: 'Série ' + st.s, d: SER[st.s].length + ' questions comme à l\'examen'};
+  return {ic: '☕', t: 'Pause café', d: '10 questions rapides'};
+}
+function completeStep(i) {
+  if (S.today && S.today.steps[i]) S.today.steps[i].done = true;
+  S.days[dayNum()] = 1; save();
+  const all = S.today.steps.every(s => s.done);
+  goTab('home'); toast(all ? '🎉 Séance du jour terminée !' : '✓ Étape terminée');
+}
+function runStep(i) {
+  const st = S.today.steps[i], done = () => completeStep(i);
+  if (st.t === 'rev') { const k = revKeys(); if (!k.length) return done(); quiz(k, 'Révisions du jour', done); }
+  else if (st.t === 'les') themeView(st.b, done);
+  else if (st.t === 'ser') serie(st.s, done);
+  else pause(done);
+}
+
+/* ================= Navigation ================= */
+let inSub = false, TIMER = null;
+function stopT() { if (TIMER) { clearInterval(TIMER); clearTimeout(TIMER); TIMER = null; } }
+function sub(noNav) {
+  stopT();
+  if (!inSub) { inSub = true; history.pushState({sub: 1}, ''); }
+  document.body.classList.toggle('nonav', !!noNav);
+  window.scrollTo(0, 0);
+}
+function goTab(t) {
+  stopT(); S.tab = t; save();
+  if (inSub) { inSub = false; history.back(); return; } // popstate affichera l'onglet
+  renderTab();
+}
+window.addEventListener('popstate', () => { stopT(); inSub = false; renderTab(); });
+function renderTab() {
+  stopT();
+  if (!S.onb) return onboarding();
+  document.body.classList.remove('nonav');
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  const T = {home, learn, exam: examTab, prog};
+  (T[S.tab] || home)();
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll('#nav button').forEach(b => b.onclick = () => goTab(b.dataset.tab));
+let toastT;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
+function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function ring(p, size, stroke, col, track) {
+  const r = (size - stroke) / 2, c = 2 * Math.PI * r;
+  return `<svg width="${size}" height="${size}"><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${track}" stroke-width="${stroke}"/>
+  <circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${col}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - p / 100)}"/></svg>`;
+}
+
+/* ================= Accueil guidé ================= */
+function onboarding(edit) {
+  stopT(); document.body.classList.add('nonav');
+  const d = {name: S.name || '', exam: S.exam ? isoOf(S.exam) : isoOf(dayNum() + 30), unknown: false, min: S.min || 25};
+  let st = 0;
+  const dots = () => `<div class="dots">${[0,1,2].map(i => `<i class="${i <= st ? 'on' : ''}"></i>`).join('')}</div>`;
+  function draw() {
+    if (st === 0) {
+      V.innerHTML = `<div class="onb">${dots()}
+        <img class="logo" src="icons/icon-192.png" alt="">
+        <h1>${edit ? 'Modifier mon profil' : 'Bienvenue 👋'}</h1>
+        <p>Apprends tous les panneaux et entraîne-toi aux séries d'examen, à ton rythme, même sans internet.</p>
+        <label class="small mute" for="nm">Ton prénom</label>
+        <input id="nm" class="field" autocomplete="given-name" maxlength="30" placeholder="Ex. Awa" value="${esc(d.name)}" style="margin-top:6px">
+        <div class="sp"></div><button class="btn p" id="nx">Continuer</button></div>`;
+      const nm = $('nm'); if (!edit) setTimeout(() => nm.focus(), 50);
+      nm.onkeydown = e => { if (e.key === 'Enter') $('nx').click(); };
+      $('nx').onclick = () => { d.name = nm.value.trim(); st = 1; draw(); };
+    } else if (st === 1) {
+      V.innerHTML = `<div class="onb">${dots()}
+        <h1>Quand passes-tu l'examen ?</h1>
+        <p>Ton plan de révision s'adapte au temps qu'il te reste.</p>
+        <input id="dt" type="date" class="field" min="${isoOf(dayNum() + 1)}" value="${d.exam}">
+        <label class="check"><input type="checkbox" id="unk" ${d.unknown ? 'checked' : ''}> Je ne connais pas encore la date (plan sur 30 jours)</label>
+        <div class="sp"></div><div class="row"><button class="btn s" id="pv">Retour</button><button class="btn p" id="nx">Continuer</button></div></div>`;
+      const dt = $('dt'), unk = $('unk');
+      const sync = () => { dt.disabled = unk.checked; };
+      unk.onchange = sync; sync();
+      $('pv').onclick = () => { st = 0; draw(); };
+      $('nx').onclick = () => {
+        d.unknown = unk.checked;
+        if (d.unknown) d.exam = isoOf(dayNum() + 30);
+        else if (!dt.value || numOfIso(dt.value) <= dayNum()) { toast('Choisis une date à partir de demain'); return; }
+        else d.exam = dt.value;
+        st = 2; draw();
+      };
+    } else {
+      const O = [[10, '☕', 'Pause café · 10 min', 'Idéal pendant la pause au bureau'], [25, '🚗', 'Régulier · 25 min', 'Le bon rythme pour la plupart'], [45, '🚀', 'Intensif · 45 min', 'Examen bientôt : une série chaque jour']];
+      V.innerHTML = `<div class="onb">${dots()}
+        <h1>Combien de temps par jour ?</h1>
+        <p>Tu pourras le changer quand tu veux.</p>
+        ${O.map(o => `<button class="opt ${d.min === o[0] ? 'on' : ''}" data-m="${o[0]}"><span class="em">${o[1]}</span><div><b>${o[2]}</b><span>${o[3]}</span></div></button>`).join('')}
+        <div class="sp"></div><div class="row"><button class="btn s" id="pv">Retour</button><button class="btn p" id="nx">${edit ? 'Enregistrer' : 'C\'est parti !'}</button></div></div>`;
+      V.querySelectorAll('.opt').forEach(b => b.onclick = () => { d.min = +b.dataset.m; draw(); });
+      $('pv').onclick = () => { st = 1; draw(); };
+      $('nx').onclick = () => {
+        S.name = d.name; S.exam = numOfIso(d.exam); S.min = d.min; S.onb = true; S.tab = 'home';
+        buildToday(true); save(); renderTab();
+        if (edit) toast('Profil mis à jour');
+      };
+    }
+    window.scrollTo(0, 0);
+  }
+  draw();
+}
+
+/* ================= Onglet Accueil ================= */
+function home() {
+  buildToday();
+  const t = dayNum(), dl = daysLeft(), rd = readiness(), sk = streak();
+  const steps = S.today.steps, nxt = steps.findIndex(s => !s.done), allDone = nxt < 0;
+  const ec = errKeys().length;
+  const late = remaining().length && quota() > CAP[S.min];
+  const h = new Date().getHours(), hello = h < 12 ? 'Bonjour' : h < 18 ? 'Bon après-midi' : 'Bonsoir';
+  V.innerHTML = `
+  <div class="top"><div><div class="hi">${hello}${S.name ? ', ' + esc(S.name) : ''} 👋</div><div class="dt">${fmt(t)}</div></div>
+   <span class="pill" title="Jours d'affilée">🔥 ${sk}</span></div>
+  <div class="hero">
+   <div class="ring">${ring(rd, 92, 9, '#fff', 'rgba(255,255,255,.22)')}<div class="v">${rd}%<small>prêt</small></div></div>
+   <div class="txt"><div class="k">Prêt pour l'examen</div>
+    <div class="big">${dl > 1 ? 'Examen dans ' + dl + ' jours' : dl === 1 ? 'Examen demain !' : dl === 0 ? 'C\'est le jour J 🍀' : 'Date d\'examen passée'}</div>
+    <div class="sub">${dl >= 0 ? fmt(S.exam) + ' · ' : ''}${masteredCount()} / ${ALLK.length} panneaux maîtrisés</div></div>
+  </div>
+  <div class="card session">
+   <div class="hd"><h3>Ta séance du jour</h3><span class="small mute">≈ ${S.min} min</span></div>
+   <ul class="steps">${steps.map((s, i) => { const f = stepInfo(s); return `<li data-i="${i}" class="${s.done ? 'done' : i === nxt ? 'next' : ''}"><span class="ck">${s.done ? '✓' : i + 1}</span><div><div class="st">${f.t}</div><div class="sd">${f.d}</div></div><span class="go">›</span></li>`; }).join('')}</ul>
+   ${allDone ? `<button class="btn g" id="go">✓ Séance terminée · encore une pause café ?</button>` : `<button class="btn p" id="go">${steps.some(s => s.done) ? 'Continuer ma séance' : 'Commencer ma séance'}</button>`}
+   ${late ? `<div class="warn">⚠️ À ce rythme, tu n'auras pas vu tous les thèmes avant l'examen. Passe à un temps plus long dans <b>Progrès › Mon profil</b>.</div>` : ''}
+   ${dl < 0 ? `<div class="warn">Ta date d'examen est passée. Modifie-la dans <b>Progrès › Mon profil</b>.</div>` : ''}
+  </div>
+  <div class="grid2">
+   <button class="tile" id="t-pause"><span class="ic" style="background:var(--acc-soft)">☕</span><b>Pause café</b><span>10 questions · 5 min</span></button>
+   <button class="tile" id="t-exam"><span class="ic" style="background:var(--pri-soft)">📝</span><b>Examen blanc</b><span>40 diapos, fiche réponse</span></button>
+   <button class="tile" id="t-err"><span class="ic" style="background:var(--ko-soft)">❌</span><b>Mes erreurs</b><span>${ec ? ec + ' panneau' + (ec > 1 ? 'x' : '') + ' à revoir' : 'Aucune pour l\'instant'}</span></button>
+   <button class="tile" id="t-learn"><span class="ic" style="background:var(--ok-soft)">📖</span><b>Tous les thèmes</b><span>${ORDER.length - remaining().length} / ${ORDER.length} vus</span></button>
+  </div>`;
+  V.querySelectorAll('.steps li').forEach(li => li.onclick = () => runStep(+li.dataset.i));
+  $('go').onclick = () => allDone ? pause(() => goTab('home')) : runStep(nxt);
+  $('t-pause').onclick = () => pause(() => goTab('home'));
+  $('t-exam').onclick = () => goTab('exam');
+  $('t-err').onclick = () => ec ? quiz(errKeys(), 'Mes erreurs', () => goTab('home')) : toast('Aucune erreur pour l\'instant 👍');
+  $('t-learn').onclick = () => goTab('learn');
+}
+
+/* ================= Onglet Apprendre ================= */
+function learn() {
+  V.innerHTML = `<h1>Apprendre</h1>
+  <h2>Les bases</h2>
+  <button class="item" id="b-formes"><span class="badge">🔺</span><div class="bd"><div class="t">Le code des formes</div><div class="d">Forme + couleur = famille du panneau</div></div><span class="chev">›</span></button>
+  <button class="item" id="b-pairs"><span class="badge">⚖️</span><div class="bd"><div class="t">Les pièges en paires</div><div class="d">6 paires de panneaux souvent confondus</div></div><span class="chev">›</span></button>
+  <h2>Les thèmes</h2>
+  ${ORDER.map((b, i) => {
+    const ks = keysOf(b), p = Math.round(mastery(ks) * 100), seen = S.learned[b] != null;
+    const tag = p >= 80 ? '<span class="tag ok">Maîtrisé</span>' : seen ? '<span class="tag mid">En cours</span>' : '<span class="tag new">À découvrir</span>';
+    return `<button class="item" data-b="${b}"><span class="badge">${i + 1}</span><div class="bd"><div class="t">${B[b].n}${tag}</div><div class="d">${ks.length} panneaux · ${p} % maîtrisé</div><div class="bar ${p >= 80 ? 'ok' : ''}"><i style="width:${p}%"></i></div></div><span class="chev">›</span></button>`;
+  }).join('')}`;
+  V.querySelectorAll('[data-b]').forEach(x => x.onclick = () => themeView(x.dataset.b, () => goTab('learn')));
+  $('b-formes').onclick = formes;
+  $('b-pairs').onclick = pairs;
+}
+function signHTML(it) {
+  const w = SELF.has(BLK[it.k]);
+  return `<div class="sign${w ? ' wide' : ''}"><div class="imgbox"><img loading="lazy" src="${it.i}" alt=""></div><div><div class="l">${it.l}</div><div class="d">${it.d}</div></div></div>`;
+}
+function themeView(b, onDone) {
+  sub(false);
+  const ks = keysOf(b), p = Math.round(mastery(ks) * 100);
+  V.innerHTML = `<button class="back" id="bk">‹ Retour</button>
+  <div class="head"><div class="k">${ks.length} panneaux · ${p} % maîtrisé</div><h1>${B[b].n}</h1></div>
+  <div class="card small mute">Lis chaque panneau à voix haute : <b>forme → famille → dessin → sens</b>. Ensuite, teste-toi.</div>
+  ${B[b].x.map(signHTML).join('')}
+  <button class="btn p" id="qz">Je suis prêt : me tester (${ks.length})</button>`;
+  $('bk').onclick = () => history.back();
+  $('qz').onclick = () => quiz(ks, B[b].n, () => {
+    if (S.learned[b] == null) { S.learned[b] = dayNum(); save(); }
+    onDone();
+  });
+}
+function formes() {
+  sub(false);
+  const sh = (svg, t) => `<div class="shape"><svg viewBox="0 0 44 44">${svg}</svg>${t}</div>`;
+  V.innerHTML = `<button class="back" id="bk">‹ Retour</button>
+  <div class="head"><div class="k">Les bases</div><h1>Le code des formes</h1></div>
+  <div class="card"><p class="small mute" style="margin-top:0">La forme et la couleur donnent la famille du panneau avant même de lire le dessin.</p>
+  <div class="shapes">
+   ${sh('<polygon points="22,4 41,38 3,38" fill="#fff" stroke="#d62828" stroke-width="5" stroke-linejoin="round"/>', 'Danger')}
+   ${sh('<circle cx="22" cy="22" r="18" fill="#fff" stroke="#d62828" stroke-width="6"/>', 'Interdiction')}
+   ${sh('<circle cx="22" cy="22" r="19" fill="#1f5fc8"/>', 'Obligation')}
+   ${sh('<rect x="4" y="4" width="36" height="36" rx="4" fill="#1f5fc8"/>', 'Indication')}
+   ${sh('<circle cx="22" cy="22" r="18" fill="#fff" stroke="#222" stroke-width="2"/><line x1="10" y1="34" x2="34" y2="10" stroke="#222" stroke-width="5"/>', 'Fin de…')}
+   ${sh('<polygon points="22,4 41,38 3,38" fill="#f4c430" stroke="#d62828" stroke-width="5" stroke-linejoin="round"/>', 'Temporaire')}
+  </div></div>
+  <div class="card"><b>La méthode</b><ol class="small" style="padding-left:18px;margin:8px 0 0">
+   <li><b>Comprendre</b> : reconnais la famille grâce à la forme.</li>
+   <li><b>Lire</b> la leçon du jour à voix haute.</li>
+   <li><b>Se tester</b> : chaque erreur revient le lendemain.</li>
+   <li><b>Répéter</b> : un panneau réussi revient après 1, 3, 7 puis 15 jours.</li>
+   <li><b>Appliquer</b> : dans la rue, nomme chaque panneau que tu croises.</li></ol></div>`;
+  $('bk').onclick = () => history.back();
+}
+function pairs() {
+  sub(false);
+  const P = [['Stationnement interdit', '1 barre', 'Arrêt et stationnement interdits', 'croix'], ['Vitesse maximale', 'rond rouge', 'Vitesse minimale', 'rond bleu'],
+    ['Cédez le passage', 'ralentir, céder', 'Stop', 'arrêt complet obligatoire'], ['Route prioritaire', 'losange jaune', 'Fin de route prioritaire', 'losange barré'],
+    ['Priorité à droite', 'triangle avec X', 'Vous êtes prioritaire', 'triangle, grosse flèche'], ['Sens interdit', 'barre blanche', 'Circulation interdite', 'rond blanc vide']];
+  V.innerHTML = `<button class="back" id="bk">‹ Retour</button>
+  <div class="head"><div class="k">Les bases</div><h1>Les pièges en paires</h1></div>
+  <div class="card"><table class="pairs">${P.map(p => `<tr><td><b>${p[0]}</b><br><span class="small mute">${p[1]}</span></td><td><b>${p[2]}</b><br><span class="small mute">${p[3]}</span></td></tr>`).join('')}</table></div>`;
+  $('bk').onclick = () => history.back();
+}
+
+/* ================= QCM panneaux ================= */
+function distractors(k) {
+  const it = IDX[k], b = BLK[k], fam = b.replace(/\d+$/, '');
+  const seen = new Set([it.l]), out = [];
+  const pools = [shuffle(keysOf(b)), shuffle(ALLK.filter(x => BLK[x] !== b && BLK[x].replace(/\d+$/, '') === fam)),
+    shuffle(ALLK.filter(x => !SELF.has(BLK[x])))];
+  for (const pool of pools) for (const x of pool) {
+    if (out.length >= 3) break;
+    const l = IDX[x].l; if (!seen.has(l)) { seen.add(l); out.push(l); }
+  }
+  return out;
+}
+function quiz(keys, title, onEnd) {
+  sub(true);
+  const list = shuffle(keys); let n = 0, ok = 0; const miss = [];
+  const quit = () => history.back();
+  function frame(inner) {
+    return `<div class="ftop"><button class="x" id="qx" aria-label="Quitter">✕</button><div class="pbar"><i style="width:${n / list.length * 100}%"></i></div><span class="cnt">${Math.min(n + 1, list.length)}/${list.length}</span></div>
+    <div class="qtitle">${title}</div>${inner}`;
+  }
+  function next() { stopT(); n++; step(); }
+  function step() {
+    if (n >= list.length) return end();
+    const k = list[n], it = IDX[k], self = SELF.has(BLK[k]);
+    if (self) {
+      V.innerHTML = frame(`<div class="qcard wide"><img src="${it.i}" alt=""></div>
+       <div class="qq">Que montre cette scène ? Qui passe ?</div><div id="qa"><button class="btn p" id="see">Voir la réponse</button></div>`);
+      $('see').onclick = () => {
+        $('qa').innerHTML = `<div class="ans"><div class="l">${it.l}</div><div class="small mute">${it.d}</div></div>
+         <div class="row"><button class="btn r" id="ko">✗ Raté</button><button class="btn g" id="okb">✓ Je savais</button></div>`;
+        $('okb').onclick = () => { answer(k, true); ok++; next(); };
+        $('ko').onclick = () => { answer(k, false); miss.push(k); next(); };
+      };
+    } else {
+      const opts = shuffle([it.l, ...distractors(k)]);
+      V.innerHTML = frame(`<div class="qcard"><img src="${it.i}" alt=""></div>
+       <div class="qq">Que signifie ce panneau ?</div>
+       <div class="choices">${opts.map((o, i) => `<button class="choice" data-o="${i}"><span class="lt">${'ABCD'[i]}</span><span>${o}</span></button>`).join('')}</div><div id="qa"></div>`);
+      V.querySelectorAll('.choice').forEach(btn => btn.onclick = () => {
+        if (V.querySelector('.choice.good')) return;
+        const pick = opts[+btn.dataset.o], right = pick === it.l;
+        V.querySelectorAll('.choice').forEach(c => {
+          const o = opts[+c.dataset.o];
+          c.classList.add(o === it.l ? 'good' : c === btn ? 'bad' : 'dim');
+        });
+        answer(k, right); if (right) ok++; else miss.push(k);
+        $('qa').innerHTML = `<div class="fb ${right ? 'ok' : 'ko'}"><b>${right ? '✓ Bonne réponse' : '✗ C\'était : ' + it.l}</b>${it.d}</div>
+          <button class="btn p" id="nx">Suivant ›</button>`;
+        $('nx').onclick = next;
+        if (right) TIMER = setTimeout(next, 1600);
+        $('nx').scrollIntoView({block: 'nearest', behavior: 'smooth'});
+      });
+    }
+    $('qx').onclick = quit;
+    if (n + 1 < list.length) { const pre = new Image(); pre.src = IDX[list[n + 1]].i; }
+  }
+  function end() {
+    const pc = Math.round(ok / list.length * 100);
+    S.hist.push({d: dayNum(), type: 'quiz', t: title, ok, tot: list.length}); save();
+    V.innerHTML = `<div class="result"><div class="emoji">${pc >= 80 ? '🎉' : pc >= 50 ? '💪' : '📚'}</div><div class="score">${ok} / ${list.length}</div>
+     <div class="msg">${pc >= 80 ? 'Excellent, continue comme ça !' : pc >= 50 ? 'Pas mal ! Les ratés reviendront demain.' : 'Relis la leçon, les ratés reviendront demain.'}</div></div>
+     <button class="btn p" id="cont">Continuer</button>
+     ${miss.length ? `<button class="btn s" id="redo">Refaire mes ${miss.length} erreur${miss.length > 1 ? 's' : ''}</button><h2>À revoir</h2>${miss.map(k => signHTML(IDX[k])).join('')}` : ''}`;
+    $('cont').onclick = onEnd;
+    if ($('redo')) $('redo').onclick = () => quiz(miss, title + ' · erreurs', onEnd);
+    window.scrollTo(0, 0);
+  }
+  step();
+}
+function pause(onEnd) {
+  const learned = ALLK.filter(k => S.learned[BLK[k]] != null);
+  const base = learned.length >= 10 ? learned : ALLK.filter(k => !SELF.has(BLK[k]));
+  const pick = [...new Set([...shuffle(errKeys()).slice(0, 4), ...shuffle(dueKeys()).slice(0, 3), ...shuffle(base)])].slice(0, 10);
+  quiz(pick, 'Pause café ☕', onEnd);
+}
+
+/* ================= Onglet Examen ================= */
+function examTab() {
+  V.innerHTML = `<h1>Examen</h1>
+  <div class="card"><b>📝 Examen blanc</b>
+   <div class="small mute" style="margin:4px 0 8px">Comme le jour J : la diapo défile toute seule, tu coches sur une fiche identique à la vraie (8 blocs de 5). Correction à la fin. Admis avec 5 fautes maximum.</div>
+   <div class="small"><b>Temps par diapo</b></div><div class="seg">${[5, 10].map(v => `<button data-et="${v}" class="${S.exT === v ? 'on' : ''}">${v} s</button>`).join('')}</div>
+   <div class="small" style="margin-top:10px"><b>Ordre des blocs sur la fiche</b> <span class="mute">(demande à ton moniteur)</span></div>
+   <div class="seg"><button data-eo="lig" class="${S.exOrd === 'lig' ? 'on' : ''}">Gauche → droite</button><button data-eo="col" class="${S.exOrd === 'col' ? 'on' : ''}">Colonne de gauche d'abord</button></div>
+   <div class="small" style="margin-top:10px"><b>Choisis une série</b></div>
+   <div class="seg">${SN.map(s => `<button data-ex="${s}">${s}${S.exb[s] != null ? '<br><small>' + S.exb[s] + '</small>' : ''}</button>`).join('')}</div>
+   <button class="btn p" data-ex="rnd">🎲 Examen aléatoire (40 diapos)</button></div>
+  <h2>Séries d'entraînement</h2>
+  <div class="card"><div class="small mute">Correction tout de suite après chaque question, avec l'explication. Objectif : au moins 35 / 40.</div>
+   <div class="small" style="margin-top:8px"><b>Minuteur par question</b></div>
+   <div class="seg">${[0, 5, 10].map(v => `<button data-tm="${v}" class="${S.timer === v ? 'on' : ''}">${v ? v + ' s' : 'Sans'}</button>`).join('')}</div></div>
+  ${SN.map(s => { const v = S.ser[s]; return `<div class="card ser"><div class="num">${s}</div><div style="flex:1"><b>Série ${s}</b><div class="best">${SER[s].length} questions · ${v == null ? 'pas encore faite' : 'meilleur : ' + v + ' / ' + SER[s].length}${S.serr[s] && S.serr[s].length ? ' · <a href="#" data-f="' + s + '">refaire ' + S.serr[s].length + ' faute(s)</a>' : ''}</div></div><button class="btn p play" data-s="${s}" aria-label="Lancer la série ${s}">▶</button></div>`; }).join('')}`;
+  const back = () => goTab('exam');
+  V.querySelectorAll('[data-et]').forEach(b => b.onclick = () => { S.exT = +b.dataset.et; save(); examTab(); });
+  V.querySelectorAll('[data-eo]').forEach(b => b.onclick = () => { S.exOrd = b.dataset.eo; save(); examTab(); });
+  V.querySelectorAll('[data-tm]').forEach(b => b.onclick = () => { S.timer = +b.dataset.tm; save(); examTab(); });
+  V.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => exam(b.dataset.ex, back));
+  V.querySelectorAll('[data-s]').forEach(b => b.onclick = () => serie(b.dataset.s, back));
+  V.querySelectorAll('a[data-f]').forEach(a => a.onclick = e => { e.preventDefault(); const s = a.dataset.f; serie(s, back, S.serr[s].slice()); });
+}
+function serie(s, back, only) {
+  sub(true);
+  const all = SER[s], list = only ? all.filter(x => only.includes(x.i)) : all;
+  let n = 0, ok = 0, sel = new Set(), done = false; const wrong = [];
+  function finish() {
+    stopT();
+    if (!only && (S.ser[s] == null || ok > S.ser[s])) S.ser[s] = ok;
+    S.serr[s] = wrong.slice();
+    S.hist.push({d: dayNum(), type: 'serie', t: 'Série ' + s + (only ? ' · fautes' : ''), ok, tot: list.length, part: !!only});
+    S.days[dayNum()] = 1; save();
+    const good = ok >= list.length - 5 && !only;
+    V.innerHTML = `<div class="result"><div class="emoji">${good ? '🎉' : '💪'}</div><div class="score">${ok} / ${list.length}</div>
+     <div class="msg">${good ? 'Niveau examen atteint !' : wrong.length ? wrong.length + ' faute(s). Refais-les tout de suite pendant que c\'est frais.' : 'Aucune faute 👏'}</div></div>
+     <button class="btn p" id="cont">Continuer</button>
+     ${wrong.length ? `<button class="btn s" id="rw">Refaire mes ${wrong.length} faute(s)</button>` : ''}`;
+    $('cont').onclick = back;
+    if ($('rw')) $('rw').onclick = () => serie(s, back, wrong.slice());
+    window.scrollTo(0, 0);
+  }
+  function step() {
+    stopT();
+    if (n >= list.length) return finish();
+    const it = list[n]; sel = new Set(); done = false;
+    V.innerHTML = `<div class="ftop"><button class="x" id="qx" aria-label="Quitter">✕</button><div class="pbar"><i style="width:${n / list.length * 100}%"></i></div><span class="cnt">${n + 1}/${list.length}</span></div>
+     <div class="qtitle">Série ${s}${only ? ' · mes fautes' : ''} · ${ok} juste(s)</div>
+     ${S.timer ? `<div class="tbar" id="tb"><i id="tbi" style="width:100%"></i></div><div class="tnum" id="tn">${S.timer}</div>` : ''}
+     <div class="slide"><img src="${it.q}" alt=""></div>
+     <div class="opts">${'ABCD'.split('').map(l => `<button data-l="${l}">${l}</button>`).join('')}</div>
+     <div id="vd"></div>
+     <button class="btn p" id="val">Valider</button>
+     <div class="hint">Plusieurs bonnes réponses possibles : touche toutes celles qui sont justes.</div>`;
+    $('qx').onclick = () => history.back();
+    V.querySelectorAll('.opts button').forEach(b => b.onclick = () => { if (done) return; const l = b.dataset.l; sel.has(l) ? sel.delete(l) : sel.add(l); b.classList.toggle('sel'); });
+    $('val').onclick = validate;
+    if (S.timer) {
+      let left = S.timer; const img = V.querySelector('.slide img');
+      const start = () => {
+        if (TIMER || done) return; const bi = $('tbi'); if (!bi) return;
+        bi.style.transition = 'width ' + S.timer + 's linear';
+        requestAnimationFrame(() => requestAnimationFrame(() => { bi.style.width = '0%'; }));
+        TIMER = setInterval(() => { left--; const tn = $('tn'); if (tn) tn.textContent = Math.max(left, 0); if (left <= 3 && $('tb')) $('tb').classList.add('low'); if (left <= 0) validate(); }, 1000);
+      };
+      if (img.complete) start(); else { img.onload = start; img.onerror = start; }
+    }
+    if (n + 1 < list.length) { const pre = new Image(); pre.src = list[n + 1].q; }
+  }
+  function validate() {
+    if (done) return; done = true; stopT(); const it = list[n];
+    if (!it.k) {
+      V.querySelector('.opts').outerHTML = '<div class="card small mute" style="margin-top:12px">Correction absente pour cette diapo : dis toi-même si tu avais juste.</div><div class="row"><button class="btn r" id="ko">✗ Faux</button><button class="btn g" id="okb">✓ Juste</button></div>';
+      $('val').remove(); $('okb').onclick = () => { ok++; n++; step(); }; $('ko').onclick = () => { wrong.push(it.i); n++; step(); }; return;
+    }
+    const good = new Set(it.k.split('')), right = sel.size === good.size && [...sel].every(x => good.has(x));
+    V.querySelectorAll('.opts button').forEach(b => { const l = b.dataset.l; b.classList.remove('sel'); if (good.has(l)) b.classList.add('good'); else if (sel.has(l)) b.classList.add('bad'); });
+    if (right) ok++; else wrong.push(it.i);
+    $('vd').innerHTML = right ? '<div class="verdict ok">✓ Juste</div>' : `<div class="verdict ko">✗ ${sel.size ? 'Faux' : 'Temps écoulé'} – réponse : ${it.k.split('').join(' + ')}</div>`;
+    if (it.e) $('vd').innerHTML += `<div class="expl">💡 ${it.e}</div>`;
+    const v = $('val'); v.textContent = 'Suivant ›'; v.onclick = () => { stopT(); n++; step(); };
+    if (right && !it.e) TIMER = setTimeout(() => { TIMER = null; n++; step(); }, 900);
+  }
+  step();
+}
+function ficheHTML(n, ans, res) {
+  const cells = [];
+  for (let b = 0; b < 8; b++) {
+    let h = `<div class="blkf"><table>`;
+    for (let r = 0; r < 5; r++) {
+      const q = b * 5 + r, off = q >= n; h += `<tr><td class="rn">${r + 1}</td>`;
+      for (const l of 'ABCD') {
+        let c = '';
+        if (off) c = 'off';
+        else if (res) { const k = res[q] || '', s = ans[q]; if (s.has(l) && k.includes(l)) c = 'g'; else if (s.has(l)) c = 'r'; else if (k.includes(l)) c = 'm'; }
+        else if (ans[q].has(l)) c = 'x';
+        h += `<td class="${c}" data-q="${q}" data-l="${l}">${l}</td>`;
+      }
+      h += '</tr>';
+    }
+    cells[b] = h + '</table></div>';
+  }
+  const out = new Array(8);
+  for (let b = 0; b < 8; b++) out[S.exOrd === 'col' ? (b < 4 ? b * 2 : (b - 4) * 2 + 1) : b] = cells[b];
+  return `<div class="fiche">${out.join('')}</div>`;
+}
+function exam(s, back) {
+  sub(true);
+  const list = s === 'rnd' ? shuffle(SN.flatMap(x => SER[x])).slice(0, 40) : SER[s];
+  const n = list.length, ans = list.map(() => new Set()); let cur = 0;
+  function bind() {
+    V.querySelectorAll('.blkf td[data-q]').forEach(td => {
+      if (td.classList.contains('off')) return;
+      td.onclick = () => { const q = +td.dataset.q, l = td.dataset.l; ans[q].has(l) ? ans[q].delete(l) : ans[q].add(l); td.classList.toggle('x'); };
+    });
+  }
+  function step() {
+    stopT(); if (cur >= n) return finish(); const it = list[cur];
+    V.innerHTML = `<div class="exhead"><div class="exq"><button class="x" id="qx" aria-label="Quitter">✕</button><span class="big">Question ${cur + 1}</span><span class="small mute">${s === 'rnd' ? 'Aléatoire' : 'Série ' + s}</span></div>
+     <div class="tbar" id="tb"><i id="tbi" style="width:100%"></i></div>
+     <div class="slide"><img src="${it.q}" alt=""></div></div>
+     ${ficheHTML(n, ans, null)}
+     <button class="btn s" id="nx">Question suivante ›</button>`;
+    bind(); $('qx').onclick = () => { if (confirm('Abandonner l\'examen ?')) history.back(); }; $('nx').onclick = () => { cur++; step(); };
+    let left = S.exT; const img = V.querySelector('.slide img');
+    const start = () => {
+      if (TIMER) return; const bi = $('tbi'); if (!bi) return;
+      bi.style.transition = 'width ' + S.exT + 's linear';
+      requestAnimationFrame(() => requestAnimationFrame(() => { bi.style.width = '0%'; }));
+      TIMER = setInterval(() => { left--; if (left <= 2 && $('tb')) $('tb').classList.add('low'); if (left <= 0) { cur++; step(); } }, 1000);
+    };
+    if (img.complete) start(); else { img.onload = start; img.onerror = start; }
+    if (cur + 1 < n) { const pre = new Image(); pre.src = list[cur + 1].q; }
+  }
+  function finish() {
+    stopT();
+    V.innerHTML = `<div class="card"><b>Fin de l'épreuve</b><div class="small mute" style="margin-top:4px">Vérifie ta fiche : tu peux encore corriger des cases avant de rendre.</div></div>
+     ${ficheHTML(n, ans, null)}<button class="btn p" id="rd">Rendre ma fiche</button><button class="btn s" id="qb">Abandonner</button>`;
+    bind(); $('qb').onclick = () => history.back(); $('rd').onclick = correct; window.scrollTo(0, 0);
+  }
+  function correct() {
+    const keys = list.map(x => x.k); let ok = 0; const wrong = [];
+    list.forEach((it, q) => { if (!it.k) return; const g = new Set(it.k.split('')); if (ans[q].size === g.size && [...ans[q]].every(x => g.has(x))) ok++; else wrong.push(q); });
+    const tot = list.filter(x => x.k).length, pass = tot - ok <= 5;
+    if (s !== 'rnd') { const prev = S.exb[s] ? parseInt(S.exb[s]) : -1; if (ok > prev) S.exb[s] = ok + '/' + tot; }
+    S.hist.push({d: dayNum(), type: 'exam', t: s === 'rnd' ? 'Examen aléatoire' : 'Examen série ' + s, ok, tot}); S.days[dayNum()] = 1; save();
+    V.innerHTML = `<div class="result"><div class="emoji">${pass ? '🎉' : '📚'}</div><div class="score">${ok} / ${tot}</div>
+     <div class="msg">${pass ? 'Admis (5 fautes maximum) !' : 'Pas encore : ' + (tot - ok) + ' fautes. Revois-les ci-dessous.'}</div></div>
+     <button class="btn p" id="cont">Continuer</button>
+     <div class="small mute" style="margin:6px 2px">Vert = juste, rouge = mauvaise case, contour vert = case oubliée.</div>
+     ${ficheHTML(n, ans, keys)}
+     ${wrong.length ? '<h2>Tes fautes</h2>' + wrong.map(q => { const it = list[q]; return `<div class="wrong"><img src="${it.q}" alt=""><div><b>Q${q + 1}</b> · bonne réponse : <b>${it.k.split('').join(' + ')}</b> · toi : ${[...ans[q]].sort().join(' + ') || 'rien'}${it.e ? '<div class="expl">💡 ' + it.e + '</div>' : ''}</div></div>`; }).join('') : ''}
+     <button class="btn s" id="again">Refaire un examen</button>`;
+    $('cont').onclick = back;
+    $('again').onclick = () => exam(s, back);
+    window.scrollTo(0, 0);
+  }
+  step();
+}
+
+/* ================= Onglet Progrès ================= */
+function prog() {
+  const rd = readiness(), ec = errKeys().length;
+  const exams = S.hist.filter(h => h.type === 'exam');
+  const be = exams.reduce((a, h) => !a || h.ok / h.tot > a.ok / a.tot ? h : a, null), bestEx = be ? be.ok + '/' + be.tot : '–';
+  const hist = S.hist.slice(-10).reverse();
+  V.innerHTML = `<h1>Mes progrès</h1>
+  <div class="card" style="text-align:center">
+   <div class="ring" style="display:inline-block">${ring(rd, 132, 12, 'var(--pri)', 'var(--line)')}<div class="v" style="font-size:1.8rem">${rd}%<small style="font-size:.72rem;color:var(--mute)">prêt</small></div></div>
+   <div class="small mute" style="margin-top:6px">${examPart() == null ? 'Fais un examen blanc ou une série pour mesurer ton niveau d\'examen.' : 'Calculé sur tes panneaux maîtrisés et tes 3 derniers examens ou séries.'}</div>
+   <div class="stats"><div class="stat"><b>${masteredCount()}</b><span>panneaux maîtrisés / ${ALLK.length}</span></div><div class="stat"><b>🔥 ${streak()}</b><span>jours d'affilée</span></div><div class="stat"><b>${bestEx}</b><span>meilleur examen blanc</span></div></div>
+  </div>
+  ${ec ? `<button class="btn r" id="err">❌ Revoir mes ${ec} erreur${ec > 1 ? 's' : ''}</button>` : ''}
+  <h2>Par thème</h2>
+  <div class="card">${ORDER.map(b => { const p = Math.round(mastery(keysOf(b)) * 100); return `<div class="th"><b>${B[b].n}</b><span class="mute">${p} %</span></div><div class="bar ${p >= 80 ? 'ok' : ''}"><i style="width:${p}%"></i></div>`; }).join('')}</div>
+  <h2>Historique</h2>
+  <div class="card">${hist.length ? hist.map(h => `<div class="hist"><span>${h.t}<br><span class="small mute">${fmt(h.d)}</span></span><span class="sc">${h.ok} / ${h.tot}</span></div>`).join('') : '<div class="empty">Tes tests apparaîtront ici.</div>'}</div>
+  <h2>Mon profil</h2>
+  <div class="card"><div class="small">${S.name ? '<b>' + esc(S.name) + '</b> · ' : ''}Examen le <b>${fmt(S.exam)}</b> · <b>${S.min} min</b> par jour</div>
+   <button class="btn s" id="edit">Modifier mon profil</button>
+   <button class="btn r" id="reset">Effacer toute ma progression</button></div>
+  <p class="small mute" style="text-align:center">Fonctionne sans internet · ${ALLK.length} panneaux · ${SN.length} séries</p>`;
+  if ($('err')) $('err').onclick = () => quiz(errKeys(), 'Mes erreurs', () => goTab('prog'));
+  $('edit').onclick = () => onboarding(true);
+  $('reset').onclick = () => {
+    if (!confirm('Effacer toute ta progression ? Cette action est définitive.')) return;
+    const keep = {name: S.name, exam: S.exam, min: S.min, onb: true};
+    S = Object.assign(defaults(), keep); buildToday(true); save(); goTab('home'); toast('Progression effacée');
+  };
+}
+
+/* ================= Démarrage ================= */
+renderTab();
+// Pas de service worker dans l'APK (fichiers déjà locaux) ; ?sw=1 pour le tester en local
+if ('serviceWorker' in navigator && location.protocol.startsWith('http') && (location.hostname !== 'localhost' || location.search.includes('sw=1'))) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}

@@ -1,6 +1,8 @@
 # Code de la route — PWA + APK Android
 
-La source est `../Code_de_la_route_hors_ligne.html`. Elle n'est jamais modifiée : tout est régénéré à partir de ce fichier.
+- **Contenu** (panneaux, séries, images) : `../Code_de_la_route_hors_ligne.html`, lu par le build, jamais modifié.
+- **Interface** : `src/` (`index.html`, `app.css`, `app.js`).
+- **Local** : `npm run build`, puis servir `www/`. Ajoute `?sw=1` à l'adresse pour tester le mode hors ligne sur localhost.
 
 ## Mettre à jour le contenu
 
