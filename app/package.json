@@ -1,0 +1,24 @@
+{
+  "name": "code-de-la-route",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "serve": "npx http-server www -p 8080 -c-1",
+    "android": "npx cap sync android"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.0",
+    "http-server": "^14.1.1",
+    "sharp": "^0.35.6"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0"
+  },
+  "engines": {
+    "node": ">=20.11"
+  }
+}

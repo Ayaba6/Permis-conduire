@@ -1,0 +1,6 @@
+{
+  "appId": "bf.coderoute.panneaux",
+  "appName": "Code de la route",
+  "webDir": "www",
+  "android": { "backgroundColor": "#f5f6fa" }
+}

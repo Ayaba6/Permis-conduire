@@ -1,0 +1,16 @@
+# Sources lourdes / non nécessaires au site
+*.pdf
+*.mp4
+*.jpeg
+dist/
+.claude/
+
+# Généré
+app/node_modules/
+app/www/
+app/build-android.log
+
+# Clé de signature APK : NE JAMAIS PUBLIER
+app/signing/
+*.jks
+keystore.properties

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Code de la route</string>
+    <string name="title_activity_main">Code de la route</string>
+    <string name="package_name">bf.coderoute.panneaux</string>
+    <string name="custom_url_scheme">bf.coderoute.panneaux</string>
+</resources>
