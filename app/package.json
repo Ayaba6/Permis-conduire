@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "serve": "npx http-server www -p 8080 -c-1",
-    "android": "npx cap sync android"
+    "android": "npx cap sync android",
+    "signs": "node scripts/signs.mjs"
   },
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",

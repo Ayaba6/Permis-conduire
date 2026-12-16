@@ -567,14 +567,26 @@ function prog() {
   <div class="card"><div class="small">${S.name ? '<b>' + esc(S.name) + '</b> · ' : ''}Examen le <b>${fmt(S.exam)}</b> · <b>${S.min} min</b> par jour</div>
    <button class="btn s" id="edit">Modifier mon profil</button>
    <button class="btn r" id="reset">Effacer toute ma progression</button></div>
+  <button class="item" id="credits"><span class="badge">©</span><div class="bd"><div class="t">Crédits des images</div><div class="d">Panneaux officiels : Wikimedia Commons</div></div><span class="chev">›</span></button>
   <p class="small mute" style="text-align:center">Fonctionne sans internet · ${ALLK.length} panneaux · ${SN.length} séries</p>`;
   if ($('err')) $('err').onclick = () => quiz(errKeys(), 'Mes erreurs', () => goTab('prog'));
   $('edit').onclick = () => onboarding(true);
+  $('credits').onclick = creditsView;
   $('reset').onclick = () => {
     if (!confirm('Effacer toute ta progression ? Cette action est définitive.')) return;
     const keep = {name: S.name, exam: S.exam, min: S.min, onb: true};
     S = Object.assign(defaults(), keep); buildToday(true); save(); goTab('home'); toast('Progression effacée');
   };
+}
+
+function creditsView() {
+  sub(false);
+  const C = window.CREDITS || [];
+  V.innerHTML = `<button class="back" id="bk">‹ Retour</button>
+  <div class="head"><div class="k">À propos</div><h1>Crédits des images</h1></div>
+  <div class="card small">Les panneaux de signalisation officiels proviennent de <b>Wikimedia Commons</b>. Ils sont réutilisés selon leur licence (le plus souvent CC BY-SA). Les panneaux propres au Burkina Faso ont été redessinés pour l'application.</div>
+  <div class="card">${C.map(c => `<div class="hist"><span>Panneau ${esc(c.code)}<br><span class="small mute">${esc(c.author)}</span></span><span class="small mute" style="text-align:right">${esc(c.license)}</span></div>`).join('')}</div>`;
+  $('bk').onclick = () => history.back();
 }
 
 /* ================= Démarrage ================= */

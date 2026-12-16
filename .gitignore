@@ -14,3 +14,7 @@ app/build-android.log
 app/signing/
 *.jks
 keystore.properties
+
+# Aperçus
+apercu-*.png
+avant-apres-*.png

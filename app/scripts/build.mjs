@@ -17,32 +17,44 @@ fs.mkdirSync(path.join(OUT, 'icons'), { recursive: true });
 
 let html = fs.readFileSync(SRC_HTML, 'utf8');
 
-// 1. Images -------------------------------------------------------------
-const re = /data:image\/jpeg;base64,([A-Za-z0-9+/=]+)/g;
-const map = new Map();
-let inBytes = 0, outBytes = 0;
-await Promise.all([...html.matchAll(re)].map(async (m) => {
-  if (map.has(m[0])) return;
-  const buf = Buffer.from(m[1], 'base64');
-  const name = 'img/' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12) + '.webp';
-  map.set(m[0], name);
-  const webp = await sharp(buf).webp({ quality: 72 }).toBuffer();
-  fs.writeFileSync(path.join(OUT, name), webp);
-  inBytes += buf.length; outBytes += webp.length;
-}));
-html = html.replace(re, (s) => map.get(s));
-console.log(`${map.size} images : ${(inBytes / 1e6).toFixed(1)} Mo -> ${(outBytes / 1e6).toFixed(1)} Mo`);
-
-// 2. Données ------------------------------------------------------------
+// 1. Données + images ----------------------------------------------------
 const grab = (name) => {
   const m = html.match(new RegExp(`^const ${name}=(.*);$`, 'm'));
   if (!m) throw new Error(`Données ${name} introuvables dans le HTML source`);
   return JSON.parse(m[1]);
 };
 const B = grab('B'), SER = grab('SER');
+const SIGNS = path.join(ROOT, 'signs', 'out');
+const done = new Map();
+let inBytes = 0, outBytes = 0, nSigns = 0;
+async function save(dataUri, pipeline) {
+  if (done.has(dataUri)) return done.get(dataUri);
+  const buf = Buffer.from(dataUri.split(',')[1], 'base64');
+  const name = 'img/' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12) + '.webp';
+  done.set(dataUri, name);
+  const webp = await pipeline(sharp(buf)).toBuffer();
+  fs.writeFileSync(path.join(OUT, name), webp);
+  inBytes += buf.length; outBytes += webp.length;
+  return name;
+}
+// Panneaux : version nette de signs/out si elle existe (npm run signs), sinon l'image d'origine
+fs.mkdirSync(path.join(OUT, 'img', 'p'), { recursive: true });
+await Promise.all(Object.values(B).flatMap((blk) => blk.x).map(async (it) => {
+  const clean = path.join(SIGNS, it.k + '.webp');
+  if (fs.existsSync(clean)) {
+    it.i = 'img/p/' + it.k + '.webp'; fs.copyFileSync(clean, path.join(OUT, it.i)); nSigns++;
+  } else it.i = await save(it.i, (x) => x.webp({ quality: 82 }));
+}));
+// Diapos d'examen : agrandies, débruitées, plus nettes et plus contrastées
+await Promise.all(Object.values(SER).flat().map(async (q) => {
+  q.q = await save(q.q, (x) => x.median(3).resize({ width: 960, kernel: 'lanczos3' })
+    .linear(1.1, -10).sharpen({ sigma: 1.2, m1: 0.5, m2: 2 }).webp({ quality: 72 }));
+}));
+console.log(`Images : ${nSigns} panneaux nets, ${done.size} autres (${(inBytes / 1e6).toFixed(1)} Mo -> ${(outBytes / 1e6).toFixed(1)} Mo)`);
+const credits = fs.existsSync(path.join(SIGNS, 'credits.json')) ? JSON.parse(fs.readFileSync(path.join(SIGNS, 'credits.json'), 'utf8')) : [];
 fs.writeFileSync(path.join(OUT, 'data.js'),
-  `window.B=${JSON.stringify(B)};\nwindow.SER=${JSON.stringify(SER)};\n`);
-console.log(`data.js : ${Object.keys(B).length} thèmes, ${Object.keys(SER).length} séries`);
+  `window.B=${JSON.stringify(B)};\nwindow.SER=${JSON.stringify(SER)};\nwindow.CREDITS=${JSON.stringify(credits)};\n`);
+console.log(`data.js : ${Object.keys(B).length} thèmes, ${Object.keys(SER).length} séries, ${credits.length} crédits`);
 
 // 3. Interface ----------------------------------------------------------
 for (const f of fs.readdirSync(SRC)) fs.copyFileSync(path.join(SRC, f), path.join(OUT, f));
@@ -79,7 +91,7 @@ fs.writeFileSync(path.join(OUT, 'manifest.webmanifest'), JSON.stringify({
 // 6. Service worker : tout est mis en cache à l'installation ------------
 const files = ['./', ...fs.readdirSync(OUT).filter((f) => fs.statSync(path.join(OUT, f)).isFile()),
   ...fs.readdirSync(path.join(OUT, 'icons')).map((f) => 'icons/' + f),
-  ...map.values()];
+  ...[...done.values()], ...fs.readdirSync(path.join(OUT, 'img', 'p')).map((f) => 'img/p/' + f)];
 const hash = crypto.createHash('sha1');
 for (const f of files.slice(1)) hash.update(fs.readFileSync(path.join(OUT, f)));
 const version = hash.digest('hex').slice(0, 10);
