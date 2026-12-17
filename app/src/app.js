@@ -248,6 +248,11 @@ function learn() {
   <h2>Les bases</h2>
   <button class="item" id="b-formes"><span class="badge">🔺</span><div class="bd"><div class="t">Le code des formes</div><div class="d">Forme + couleur = famille du panneau</div></div><span class="chev">›</span></button>
   <button class="item" id="b-pairs"><span class="badge">⚖️</span><div class="bd"><div class="t">Les pièges en paires</div><div class="d">6 paires de panneaux souvent confondus</div></div><span class="chev">›</span></button>
+  <h2>Apprendre avec les diapos</h2>
+  <div class="card small mute" style="margin-bottom:8px">Pour chaque diapo d'examen : les indices à repérer, la bonne réponse et l'astuce pour la retenir.</div>
+  ${SN.map(s => { const A = (window.ANNO || {})[s], n = SER[s].length, seen = (S.dl && S.dl[s]) || 0;
+    return A ? `<button class="item" data-dl="${s}"><span class="badge">${s}</span><div class="bd"><div class="t">Série ${s}${seen >= n ? '<span class="tag ok">Vue</span>' : seen ? '<span class="tag mid">En cours</span>' : '<span class="tag new">Nouveau</span>'}</div><div class="d">${n} diapos commentées</div><div class="bar ${seen >= n ? 'ok' : ''}"><i style="width:${Math.round(seen / n * 100)}%"></i></div></div><span class="chev">›</span></button>`
+      : `<div class="item" style="opacity:.5;cursor:default"><span class="badge">${s}</span><div class="bd"><div class="t">Série ${s}</div><div class="d">Bientôt disponible</div></div></div>`; }).join('')}
   <h2>Les thèmes</h2>
   ${ORDER.map((b, i) => {
     const ks = keysOf(b), p = Math.round(mastery(ks) * 100), seen = S.learned[b] != null;
@@ -256,6 +261,7 @@ function learn() {
   }).join('')}`;
   V.querySelectorAll('[data-b]').forEach(x => x.onclick = () => themeView(x.dataset.b, () => goTab('learn')));
   $('b-formes').onclick = formes;
+  V.querySelectorAll('[data-dl]').forEach(x => x.onclick = () => diapoLearn(x.dataset.dl, Math.min(((S.dl || {})[x.dataset.dl] || 0), SER[x.dataset.dl].length - 1)));
   $('b-pairs').onclick = pairs;
 }
 function signHTML(it) {
@@ -307,6 +313,43 @@ function pairs() {
   <div class="head"><div class="k">Les bases</div><h1>Les pièges en paires</h1></div>
   <div class="card"><table class="pairs">${P.map(p => `<tr><td><b>${p[0]}</b><br><span class="small mute">${p[1]}</span></td><td><b>${p[2]}</b><br><span class="small mute">${p[3]}</span></td></tr>`).join('')}</table></div>`;
   $('bk').onclick = () => history.back();
+}
+
+/* ================= Apprendre avec les diapos ================= */
+function diapoLearn(s, start) {
+  sub(true);
+  const L = SER[s], A = window.ANNO[s] || {};
+  let n = start || 0, shown = false;
+  function draw() {
+    const q = L[n], a = A[q.i] || {c: [], m: ''}, keys = (q.k || '').split('');
+    if (!S.dl) S.dl = {};
+    if ((S.dl[s] || 0) < n + 1) { S.dl[s] = n + 1; save(); }
+    V.innerHTML = `<div class="ftop"><button class="x" id="qx" aria-label="Quitter">✕</button><div class="pbar"><i style="width:${(n + 1) / L.length * 100}%"></i></div><span class="cnt">${n + 1}/${L.length}</span></div>
+     <div class="qtitle">Série ${s} · apprendre avec les diapos</div>
+     <div class="dslide ${shown ? 'show' : ''}" id="ds"><img src="${q.q}" alt="">
+      ${a.c.map((c, j) => `<div class="hl${c[0] < 9 ? ' r' : ''}" style="left:${c[0]}%;top:${c[1]}%;width:${c[2]}%;height:${c[3]}%;transition-delay:${j * 0.15}s"><b>${j + 1}</b></div>`).join('')}</div>
+     <div id="info">${shown ? `
+      <ul class="cues">${a.c.map((c, j) => `<li><b>${j + 1}</b><span>${c[4]}</span></li>`).join('')}</ul>
+      <div class="answer"><span class="k">${keys.join(' + ') || '?'}</span><span class="t">${a.m || ''}</span></div>
+      ${q.e ? `<div class="expl memo">💡 ${q.e}</div>` : ''}`
+      : `<div class="qq">Regarde bien la diapo : qu'est-ce qui te permet de trouver la réponse ?</div>
+      <button class="btn p" id="rv">👁️ Montrer les indices et la réponse</button>`}</div>
+     <div class="nav2"><button class="btn s" id="pv" ${n ? '' : 'disabled'}>‹ Précédente</button><button class="btn ${shown ? 'p' : 's'}" id="nx">${n + 1 < L.length ? 'Suivante ›' : 'Terminer'}</button></div>`;
+    $('qx').onclick = () => history.back();
+    if ($('rv')) $('rv').onclick = () => { shown = true; draw(); };
+    $('pv').onclick = () => { n--; shown = false; draw(); };
+    $('nx').onclick = () => { if (n + 1 < L.length) { n++; shown = false; draw(); } else end(); };
+    if (n + 1 < L.length) { const pre = new Image(); pre.src = L[n + 1].q; }
+    window.scrollTo(0, 0);
+  }
+  function end() {
+    S.days[dayNum()] = 1; save();
+    V.innerHTML = `<div class="result"><div class="emoji">🎓</div><div class="score">Série ${s}</div><div class="msg">Tu as vu les ${L.length} diapos commentées. Teste-toi maintenant dans les conditions de l'examen !</div></div>
+     <button class="btn p" id="ts">Faire la série ${s} (correction immédiate)</button><button class="btn s" id="bk">Revenir à Apprendre</button>`;
+    $('ts').onclick = () => serie(s, () => goTab('learn'));
+    $('bk').onclick = () => goTab('learn');
+  }
+  draw();
 }
 
 /* ================= QCM panneaux ================= */

@@ -196,3 +196,19 @@ body.nonav .nav{display:none}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .empty{text-align:center;color:var(--mute);padding:26px 10px}
 @media (min-width:700px){.view{padding-top:28px}.qcard img{max-height:300px}}
+
+/* apprendre avec les diapos */
+.hl.r b{right:auto;left:100%;margin:0 0 0 3px}
+.dslide{position:relative;border-radius:14px;overflow:hidden;background:#000}
+.dslide img{display:block;width:100%;height:auto}
+.hl{position:absolute;border:3px solid #ffd400;border-radius:8px;box-shadow:0 0 0 2px rgba(0,0,0,.55),0 0 18px rgba(255,212,0,.55);opacity:0;transform:scale(1.15);transition:opacity .35s,transform .35s}
+.dslide.show .hl{opacity:1;transform:none}
+.hl b{position:absolute;right:100%;margin-right:3px;top:-2px;width:22px;height:22px;border-radius:50%;background:#ffd400;color:#141b2d;font-size:.8rem;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.cues{list-style:none;margin:12px 0 0;padding:0}
+.cues li{display:flex;gap:10px;align-items:flex-start;padding:7px 0;font-weight:600}
+.cues li b{flex:0 0 24px;height:24px;border-radius:50%;background:#ffd400;color:#141b2d;font-size:.8rem;display:flex;align-items:center;justify-content:center}
+.answer{display:flex;align-items:center;gap:12px;background:var(--ok-soft);border-radius:16px;padding:12px 14px;margin-top:12px}
+.answer .k{flex:0 0 auto;background:var(--ok);color:#fff;font-weight:800;font-size:1.15rem;border-radius:12px;padding:8px 12px;letter-spacing:.06em}
+.answer .t{font-weight:700}
+.memo{font-size:.92rem;margin-top:10px}
+.nav2{display:flex;gap:10px;margin-top:8px}.nav2 .btn{margin:4px 0}

@@ -51,10 +51,17 @@ await Promise.all(Object.values(SER).flat().map(async (q) => {
     .linear(1.1, -10).sharpen({ sigma: 1.2, m1: 0.5, m2: 2 }).webp({ quality: 72 }));
 }));
 console.log(`Images : ${nSigns} panneaux nets, ${done.size} autres (${(inBytes / 1e6).toFixed(1)} Mo -> ${(outBytes / 1e6).toFixed(1)} Mo)`);
+// Annotations des diapos (annotations/<série>.json : boîtes en dixièmes d'image -> pourcentages)
+const ANNO = {};
+const ADIR = path.join(ROOT, 'annotations');
+if (fs.existsSync(ADIR)) for (const f of fs.readdirSync(ADIR).filter((f) => f.endsWith('.json'))) {
+  const s = f.replace('.json', ''), raw = JSON.parse(fs.readFileSync(path.join(ADIR, f), 'utf8'));
+  ANNO[s] = Object.fromEntries(Object.entries(raw).map(([i, v]) => [i, { m: v.m, c: v.c.map(([x0, y0, x1, y1, t]) => [x0 * 10, y0 * 10, (x1 - x0) * 10, (y1 - y0) * 10, t]) }]));
+}
 const credits = fs.existsSync(path.join(SIGNS, 'credits.json')) ? JSON.parse(fs.readFileSync(path.join(SIGNS, 'credits.json'), 'utf8')) : [];
 fs.writeFileSync(path.join(OUT, 'data.js'),
-  `window.B=${JSON.stringify(B)};\nwindow.SER=${JSON.stringify(SER)};\nwindow.CREDITS=${JSON.stringify(credits)};\n`);
-console.log(`data.js : ${Object.keys(B).length} thèmes, ${Object.keys(SER).length} séries, ${credits.length} crédits`);
+  `window.B=${JSON.stringify(B)};\nwindow.SER=${JSON.stringify(SER)};\nwindow.CREDITS=${JSON.stringify(credits)};\nwindow.ANNO=${JSON.stringify(ANNO)};\n`);
+console.log(`data.js : ${Object.keys(B).length} thèmes, ${Object.keys(SER).length} séries, ${credits.length} crédits, ${Object.keys(ANNO).length} série(s) annotée(s)`);
 
 // 3. Interface ----------------------------------------------------------
 for (const f of fs.readdirSync(SRC)) fs.copyFileSync(path.join(SRC, f), path.join(OUT, f));
