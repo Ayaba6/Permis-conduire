@@ -7,6 +7,8 @@ const SN = Object.keys(SER);
 const IDX = {}, BLK = {};
 ORDER.forEach(b => B[b].x.forEach(it => { IDX[it.k] = it; BLK[it.k] = b; }));
 const ALLK = Object.keys(IDX);
+const SLD = {}; SN.forEach(s => SER[s].forEach(q => { SLD[q.i] = {s, q}; }));   // diapos par numéro
+const DREVMAX = {10: 10, 25: 15, 45: 20};
 const INT = [0, 1, 3, 7, 15, 30];                     // jours avant la prochaine révision, par niveau
 const CAP = {10: 1, 25: 2, 45: 3};                    // thèmes nouveaux max. par jour
 const REVMAX = {10: 10, 25: 20, 45: 30};
@@ -27,7 +29,7 @@ const fmt = n => { const d = fromNum(n); return JS[d.getDay()] + ' ' + d.getDate
 /* ================= État ================= */
 function defaults() {
   return {name: '', exam: null, min: 25, onb: false, tab: 'home', m: {}, learned: {}, days: {}, today: null,
-    ser: {}, exb: {}, serr: {}, hist: [], timer: 10, exT: 5, exOrd: 'lig'};
+    ser: {}, exb: {}, serr: {}, dm: {}, dl: {}, hist: [], cloud: null, q: [], timer: 10, exT: 5, exOrd: 'lig'};
 }
 function load() {
   let raw = null; try { raw = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
@@ -41,6 +43,10 @@ function load() {
       }
     } catch (e) {}
   }
+  if (!s.dmv) { // reprend les fautes de séries déjà enregistrées
+    Object.keys(s.serr || {}).forEach(k => (s.serr[k] || []).forEach(i => { if (SLD[i] && !s.dm[i]) s.dm[i] = {b: 0, n: dayNum(), w: 1, st: 0}; }));
+    s.dmv = 1;
+  }
   return s;
 }
 let S = load();
@@ -53,6 +59,18 @@ function answer(k, ok) {
   m.n = t + (ok ? INT[m.b] : 1);
   S.m[k] = m; S.days[t] = 1; save();
 }
+/* Diapos : une diapo ratée revient le lendemain, puis 3 j, 7 j, 15 j… ; elle sort des erreurs après 2 réussites de suite */
+function dAnswer(i, ok) {
+  const t = dayNum(), m = Object.assign({b: 0, n: 0, w: 0, st: 0}, S.dm[i]);
+  if (ok) { m.b = Math.min(m.b + 1, 5); m.st++; } else { m.b = 0; m.st = 0; m.w++; }
+  m.n = t + (ok ? INT[m.b] : 1);
+  S.dm[i] = m; S.days[t] = 1;
+}
+const dErr = () => Object.keys(S.dm).filter(i => SLD[i] && S.dm[i].w > 0 && S.dm[i].st < 2).map(Number);
+const dDue = () => { const t = dayNum(); return Object.keys(S.dm).filter(i => SLD[i] && S.dm[i].w > 0 && S.dm[i].b < 5 && S.dm[i].n <= t).map(Number); };
+const dRev = () => dDue().sort((a, b) => S.dm[a].b - S.dm[b].b || S.dm[a].n - S.dm[b].n).slice(0, DREVMAX[S.min] || 15);
+const hlHTML = a => a.c.map((c, j) => `<div class="hl${c[0] < 9 ? ' r' : ''}" style="left:${c[0]}%;top:${c[1]}%;width:${c[2]}%;height:${c[3]}%;transition-delay:${j * 0.15}s"><b>${j + 1}</b></div>`).join('');
+const cuesHTML = a => `<ul class="cues">${a.c.map((c, j) => `<li><b>${j + 1}</b><span>${c[4]}</span></li>`).join('')}</ul>`;
 const lvl = k => S.m[k] ? Math.min(S.m[k].b, 3) / 3 : 0;
 const mastery = ks => ks.length ? ks.reduce((a, k) => a + lvl(k), 0) / ks.length : 0;
 const keysOf = b => B[b].x.map(x => x.k);
@@ -88,6 +106,7 @@ function buildToday(force) {
   if (!force && S.today && S.today.d === t) return;
   const steps = [], rem = remaining();
   if (revKeys().length) steps.push({t: 'rev'});
+  if (dRev().length) steps.push({t: 'drev'});
   rem.slice(0, Math.min(quota(), CAP[S.min])).forEach(b => steps.push({t: 'les', b}));
   if (S.min >= 45 || !rem.length || daysLeft() <= 7) steps.push({t: 'ser', s: nextSerie()});
   if (!steps.length) steps.push({t: 'pause'});
@@ -96,19 +115,21 @@ function buildToday(force) {
 }
 function stepInfo(st) {
   if (st.t === 'rev') { const n = revKeys().length; return {ic: '↻', t: 'Révisions', d: st.done ? 'Terminé' : n ? n + ' panneau' + (n > 1 ? 'x' : '') + ' à revoir' : 'Rien à revoir'}; }
+  if (st.t === 'drev') { const n = dRev().length; return {ic: '🎬', t: 'Diapos à revoir', d: st.done ? 'Terminé' : n ? n + ' diapo' + (n > 1 ? 's' : '') + ' ratée' + (n > 1 ? 's' : '') + ' à retravailler' : 'Rien à revoir'}; }
   if (st.t === 'les') return {ic: '📖', t: 'Leçon : ' + B[st.b].n, d: B[st.b].x.length + ' panneaux · lecture puis QCM'};
   if (st.t === 'ser') return {ic: '🎬', t: 'Série ' + st.s, d: SER[st.s].length + ' questions comme à l\'examen'};
-  return {ic: '☕', t: 'Pause café', d: '10 questions rapides'};
+  return {ic: '☕', t: 'Pause café', d: '6 panneaux + 4 diapos · 5 min'};
 }
 function completeStep(i) {
   if (S.today && S.today.steps[i]) S.today.steps[i].done = true;
-  S.days[dayNum()] = 1; save();
+  S.days[dayNum()] = 1; save(); syncNow();
   const all = S.today.steps.every(s => s.done);
   goTab('home'); toast(all ? '🎉 Séance du jour terminée !' : '✓ Étape terminée');
 }
 function runStep(i) {
   const st = S.today.steps[i], done = () => completeStep(i);
   if (st.t === 'rev') { const k = revKeys(); if (!k.length) return done(); quiz(k, 'Révisions du jour', done); }
+  else if (st.t === 'drev') { const l = dRev(); if (!l.length) return done(); serie('rev', done, l); }
   else if (st.t === 'les') themeView(st.b, done);
   else if (st.t === 'ser') serie(st.s, done);
   else pause(done);
@@ -131,6 +152,8 @@ function goTab(t) {
 window.addEventListener('popstate', () => { stopT(); inSub = false; renderTab(); });
 function renderTab() {
   stopT();
+  if (Cloud.on && !S.cloud) return compte(() => S.onb ? renderTab() : onboarding());
+  if (Cloud.on && S.cloud.bloque) return bloque();
   if (!S.onb) return onboarding();
   document.body.classList.remove('nonav');
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
@@ -152,7 +175,7 @@ function ring(p, size, stroke, col, track) {
 function onboarding(edit) {
   stopT(); document.body.classList.add('nonav');
   const d = {name: S.name || '', exam: S.exam ? isoOf(S.exam) : isoOf(dayNum() + 30), unknown: false, min: S.min || 25};
-  let st = 0;
+  let st = edit || !S.cloud ? 0 : 1;
   const dots = () => `<div class="dots">${[0,1,2].map(i => `<i class="${i <= st ? 'on' : ''}"></i>`).join('')}</div>`;
   function draw() {
     if (st === 0) {
@@ -204,12 +227,161 @@ function onboarding(edit) {
   draw();
 }
 
+/* ================= Compte (auto-école, moniteur) ================= */
+const cloudData = () => { const d = Object.assign({}, S); delete d.cloud; delete d.q; delete d.syncAt; return d; };
+const resume = () => ({pret: readiness(), serie_jours: streak(), maitrises: masteredCount(), date_examen: S.exam ? isoOf(S.exam) : null});
+const slim = p => ({id: p.id, nom: p.nom, tel: p.telephone, ecole: {code: p.ecole.code, nom: p.ecole.nom}, moniteur: p.moniteur ? {id: p.moniteur.id, nom: p.moniteur.nom} : null});
+function pushResult(type, titre, ok, tot, fautes) {
+  if (!Cloud.on || !S.cloud) return;
+  S.q.push({cid: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), type, titre, ok, tot, fautes, at: new Date().toISOString()});
+  save(); syncNow(true);
+}
+let syncing = false, lastPush = 0;
+async function syncNow(force) {
+  if (!Cloud.on || !S.cloud || syncing || !navigator.onLine) return;
+  syncing = true;
+  try {
+    const q = S.q.slice();
+    if (q.length) { await Cloud.envoyer(q); S.q = S.q.filter(r => !q.includes(r)); }
+    if (force || Date.now() - lastPush > 60000) { await Cloud.sauver(cloudData(), resume()); lastPush = Date.now(); }
+    S.syncAt = Date.now(); save();
+  } catch (e) {
+    console.warn('Synchronisation', e);
+    if (/COMPTE_INACTIF/.test(e.message || '')) { S.cloud.bloque = true; save(); renderTab(); }
+  }
+  syncing = false;
+}
+async function majProfil() { // moniteur changé par le gérant, école désactivée…
+  if (!navigator.onLine) return;
+  try {
+    const p = await Cloud.profil();
+    if (!p) return;
+    const bloque = !p.actif || !p.ecole || !p.ecole.actif;
+    S.cloud = Object.assign(slim(p), {bloque}); save();
+    if (bloque) renderTab();
+  } catch (e) { console.warn('Profil', e); }
+}
+function bloque() {
+  document.body.classList.add('nonav');
+  V.innerHTML = `<div class="onb"><img class="logo" src="icons/icon-192.png" alt="">
+   <h1>Accès suspendu</h1><p>L'accès de <b>${esc(S.cloud.ecole.nom)}</b> à l'application est suspendu, ou ton compte a été désactivé. Rapproche-toi de ton auto-école.</p>
+   <div class="sp"></div><button class="btn p" id="rt">Réessayer</button><button class="btn s" id="lo">Changer de compte</button></div>`;
+  $('rt').onclick = async () => { await majProfil(); if (S.cloud && !S.cloud.bloque) { renderTab(); toast('Accès rétabli 👍'); } else toast('Toujours suspendu'); };
+  $('lo').onclick = deconnexion;
+}
+async function deconnexion() {
+  if (!confirm('Se déconnecter ? Ta progression est sauvegardée sur ton compte : tu la retrouveras avec ton numéro et ton code.')) return;
+  if (S.q.length && !navigator.onLine) { toast('Connecte-toi à internet pour envoyer tes résultats avant de partir'); return; }
+  await syncNow(true);
+  await Cloud.deconnecter();
+  localStorage.removeItem(KEY); S = defaults(); renderTab();
+}
+async function choisirMoniteur() {
+  let E; try { E = await Cloud.ecole(S.cloud.ecole.code); } catch (e) { return toast(Cloud.err(e)); }
+  if (!E || !E.moniteurs.length) return toast('Aucun moniteur inscrit dans ton auto-école pour l\'instant');
+  sub(false);
+  V.innerHTML = `<button class="back" id="bk">‹ Retour</button><h1>Mon moniteur</h1>
+   <p class="small mute">Il recevra les résultats de tes examens blancs.</p>
+   ${E.moniteurs.map(m => `<button class="opt ${S.cloud.moniteur && S.cloud.moniteur.id === m.id ? 'on' : ''}" data-m="${m.id}"><span class="em">👤</span><div><b>${esc(m.nom)}</b></div></button>`).join('')}`;
+  $('bk').onclick = () => history.back();
+  V.querySelectorAll('[data-m]').forEach(b => b.onclick = async () => {
+    try { S.cloud = slim(await Cloud.changerMoniteur(b.dataset.m)); save(); toast('Moniteur enregistré ✓'); history.back(); }
+    catch (e) { toast(Cloud.err(e)); }
+  });
+}
+function compte(done) {
+  stopT(); document.body.classList.add('nonav');
+  const url = new URLSearchParams(location.search).get('ecole');
+  let mode = 'code', E = null, code = (url || localStorage.getItem('cr-ecole') || '').toUpperCase();
+  const busy = (b, t) => { b.disabled = true; b.dataset.t = b.textContent; b.textContent = t || 'Patiente…'; };
+  const free = b => { b.disabled = false; b.textContent = b.dataset.t; };
+  const offline = () => navigator.onLine ? '' : '<div class="warn">📶 Pas de connexion : il faut internet pour l\'inscription (une seule fois). Ensuite l\'appli marche hors ligne.</div>';
+  async function chercher(btn) {
+    const c = ($('ec') ? $('ec').value : code).trim().toUpperCase();
+    if (!/^[A-Z0-9]{3,12}$/.test(c)) return toast('Entre le code donné par ton auto-école');
+    if (btn) busy(btn, 'Recherche…');
+    try {
+      E = await Cloud.ecole(c);
+      if (!E) { if (btn) free(btn); return toast('Code inconnu. Vérifie-le auprès de ton auto-école.'); }
+      code = E.code; localStorage.setItem('cr-ecole', code); mode = 'inscr'; draw();
+    } catch (e) { if (btn) free(btn); toast(Cloud.err(e)); }
+  }
+  async function connecter(after) {
+    const p = await Cloud.connecter($('tl').value, $('pn').value);
+    if (!p) throw new Error('Profil introuvable');
+    if (p.role !== 'candidat') { await Cloud.deconnecter(); throw new Error('Ce compte est un compte moniteur : utilise l\'espace moniteur.'); }
+    const remote = after ? null : await Cloud.charger();
+    if (remote && remote.onb && (!S.onb || confirm('Ton compte a déjà une progression. La reprendre sur ce téléphone ?'))) S = Object.assign(defaults(), remote);
+    S.cloud = slim(p); if (!S.name) S.name = p.nom.split(' ')[0];
+    save(); syncNow(true); done();
+  }
+  function draw() {
+    if (mode === 'code') {
+      V.innerHTML = `<div class="onb"><img class="logo" src="icons/icon-192.png" alt="">
+        <h1>Ton auto-école</h1><p>Entre le code que ton auto-école t'a donné. Tes résultats d'examen blanc seront envoyés à ton moniteur.</p>
+        ${offline()}<input id="ec" class="field up" maxlength="12" autocomplete="off" autocapitalize="characters" placeholder="Ex. SAHEL" value="${esc(code)}">
+        <div class="sp"></div><button class="btn p" id="nx">Continuer</button>
+        <button class="lnk" id="lg">J'ai déjà un compte</button></div>`;
+      $('ec').onkeydown = e => { if (e.key === 'Enter') $('nx').click(); };
+      $('nx').onclick = () => chercher($('nx'));
+      $('lg').onclick = () => { mode = 'login'; draw(); };
+    } else if (mode === 'inscr') {
+      V.innerHTML = `<div class="onb">
+        <div class="ecole">🏫 <div><b>${esc(E.nom)}</b><span>${esc(E.ville || '')} · code ${esc(E.code)}</span></div></div>
+        <h1>Crée ton compte</h1>
+        <label class="small mute" for="nm">Nom et prénom</label><input id="nm" class="field" maxlength="60" autocomplete="name" placeholder="Ex. Awa Ouédraogo">
+        <label class="small mute" for="tl">Numéro de téléphone</label><input id="tl" class="field" type="tel" inputmode="tel" autocomplete="tel" placeholder="Ex. 70 12 34 56">
+        <label class="small mute" for="mo">Ton moniteur</label>
+        <select id="mo" class="field"><option value="">Je ne sais pas encore</option>${E.moniteurs.map(m => `<option value="${m.id}">${esc(m.nom)}</option>`).join('')}</select>
+        <label class="small mute" for="pn">Choisis un code secret (4 à 6 chiffres)</label><input id="pn" class="field" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="••••">
+        <input id="pn2" class="field" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Retape ton code">
+        <div class="small mute">🔒 Avec ton numéro et ce code, tu retrouves ta progression sur un autre téléphone. Ne le donne à personne.</div>
+        ${offline()}<div class="sp"></div>
+        <div class="row"><button class="btn s" id="pv">Retour</button><button class="btn p" id="ok">Créer mon compte</button></div>
+        <button class="lnk" id="lg">J'ai déjà un compte</button></div>`;
+      $('pv').onclick = () => { mode = 'code'; draw(); };
+      $('lg').onclick = () => { mode = 'login'; draw(); };
+      $('ok').onclick = async () => {
+        const nm = $('nm').value.trim(), tl = $('tl').value, pn = $('pn').value.trim();
+        if (nm.length < 3) return toast('Écris ton nom et ton prénom');
+        if (!Cloud.telOk(tl)) return toast('Numéro de téléphone incorrect');
+        if (!/^\d{4,6}$/.test(pn)) return toast('Le code doit avoir 4 à 6 chiffres');
+        if (pn !== $('pn2').value.trim()) return toast('Les deux codes sont différents');
+        const b = $('ok'); busy(b, 'Création…');
+        try {
+          const p = await Cloud.inscrire({ecole: E.code, nom: nm, telephone: tl, code: pn, moniteur_id: $('mo').value});
+          S.cloud = slim(p); if (!S.name) S.name = nm.split(' ').slice(-1)[0];
+          save(); syncNow(true); toast('Compte créé ✓'); done();
+        } catch (e) { free(b); toast(Cloud.err(e)); }
+      };
+    } else {
+      V.innerHTML = `<div class="onb"><img class="logo" src="icons/icon-192.png" alt="">
+        <h1>Me connecter</h1><p>Retrouve ta progression avec ton numéro et ton code secret.</p>
+        <label class="small mute" for="tl">Numéro de téléphone</label><input id="tl" class="field" type="tel" inputmode="tel" autocomplete="tel" placeholder="Ex. 70 12 34 56">
+        <label class="small mute" for="pn">Code secret</label><input id="pn" class="field" type="password" inputmode="numeric" maxlength="6" autocomplete="current-password" placeholder="••••">
+        ${offline()}<div class="sp"></div>
+        <div class="row"><button class="btn s" id="pv">Retour</button><button class="btn p" id="ok">Me connecter</button></div>
+        <div class="small mute" style="text-align:center;margin-top:10px">Code oublié ? Demande à ton auto-école.</div></div>`;
+      $('pv').onclick = () => { mode = 'code'; draw(); };
+      $('pn').onkeydown = e => { if (e.key === 'Enter') $('ok').click(); };
+      $('ok').onclick = async () => {
+        if (!Cloud.telOk($('tl').value)) return toast('Numéro de téléphone incorrect');
+        const b = $('ok'); busy(b, 'Connexion…');
+        try { await connecter(); toast('Bon retour 👋'); } catch (e) { free(b); toast(Cloud.err(e)); }
+      };
+    }
+    window.scrollTo(0, 0);
+  }
+  draw();
+  if (url && !S.cloud) chercher();
+}
+
 /* ================= Onglet Accueil ================= */
 function home() {
   buildToday();
   const t = dayNum(), dl = daysLeft(), rd = readiness(), sk = streak();
   const steps = S.today.steps, nxt = steps.findIndex(s => !s.done), allDone = nxt < 0;
-  const ec = errKeys().length;
+  const ec = errKeys().length + dErr().length;
   const late = remaining().length && quota() > CAP[S.min];
   const h = new Date().getHours(), hello = h < 12 ? 'Bonjour' : h < 18 ? 'Bon après-midi' : 'Bonsoir';
   V.innerHTML = `
@@ -229,16 +401,16 @@ function home() {
    ${dl < 0 ? `<div class="warn">Ta date d'examen est passée. Modifie-la dans <b>Progrès › Mon profil</b>.</div>` : ''}
   </div>
   <div class="grid2">
-   <button class="tile" id="t-pause"><span class="ic" style="background:var(--acc-soft)">☕</span><b>Pause café</b><span>10 questions · 5 min</span></button>
+   <button class="tile" id="t-pause"><span class="ic" style="background:var(--acc-soft)">☕</span><b>Pause café</b><span>6 panneaux + 4 diapos</span></button>
    <button class="tile" id="t-exam"><span class="ic" style="background:var(--pri-soft)">📝</span><b>Examen blanc</b><span>40 diapos, fiche réponse</span></button>
-   <button class="tile" id="t-err"><span class="ic" style="background:var(--ko-soft)">❌</span><b>Mes erreurs</b><span>${ec ? ec + ' panneau' + (ec > 1 ? 'x' : '') + ' à revoir' : 'Aucune pour l\'instant'}</span></button>
+   <button class="tile" id="t-err"><span class="ic" style="background:var(--ko-soft)">❌</span><b>Mes erreurs</b><span>${ec ? ec + ' à retravailler' : 'Aucune pour l\'instant'}</span></button>
    <button class="tile" id="t-learn"><span class="ic" style="background:var(--ok-soft)">📖</span><b>Tous les thèmes</b><span>${ORDER.length - remaining().length} / ${ORDER.length} vus</span></button>
   </div>`;
   V.querySelectorAll('.steps li').forEach(li => li.onclick = () => runStep(+li.dataset.i));
   $('go').onclick = () => allDone ? pause(() => goTab('home')) : runStep(nxt);
   $('t-pause').onclick = () => pause(() => goTab('home'));
   $('t-exam').onclick = () => goTab('exam');
-  $('t-err').onclick = () => ec ? quiz(errKeys(), 'Mes erreurs', () => goTab('home')) : toast('Aucune erreur pour l\'instant 👍');
+  $('t-err').onclick = () => errorsView(() => goTab('home'));
   $('t-learn').onclick = () => goTab('learn');
 }
 
@@ -327,9 +499,9 @@ function diapoLearn(s, start) {
     V.innerHTML = `<div class="ftop"><button class="x" id="qx" aria-label="Quitter">✕</button><div class="pbar"><i style="width:${(n + 1) / L.length * 100}%"></i></div><span class="cnt">${n + 1}/${L.length}</span></div>
      <div class="qtitle">Série ${s} · apprendre avec les diapos</div>
      <div class="dslide ${shown ? 'show' : ''}" id="ds"><img src="${q.q}" alt="">
-      ${a.c.map((c, j) => `<div class="hl${c[0] < 9 ? ' r' : ''}" style="left:${c[0]}%;top:${c[1]}%;width:${c[2]}%;height:${c[3]}%;transition-delay:${j * 0.15}s"><b>${j + 1}</b></div>`).join('')}</div>
+      ${hlHTML(a)}</div>
      <div id="info">${shown ? `
-      <ul class="cues">${a.c.map((c, j) => `<li><b>${j + 1}</b><span>${c[4]}</span></li>`).join('')}</ul>
+      ${cuesHTML(a)}
       <div class="answer"><span class="k">${keys.join(' + ') || '?'}</span><span class="t">${a.m || ''}</span></div>
       ${q.e ? `<div class="expl memo">💡 ${q.e}</div>` : ''}`
       : `<div class="qq">Regarde bien la diapo : qu'est-ce qui te permet de trouver la réponse ?</div>
@@ -364,7 +536,7 @@ function distractors(k) {
   }
   return out;
 }
-function quiz(keys, title, onEnd) {
+function quiz(keys, title, onEnd, contLabel) {
   sub(true);
   const list = shuffle(keys); let n = 0, ok = 0; const miss = [];
   const quit = () => history.back();
@@ -413,8 +585,8 @@ function quiz(keys, title, onEnd) {
     S.hist.push({d: dayNum(), type: 'quiz', t: title, ok, tot: list.length}); save();
     V.innerHTML = `<div class="result"><div class="emoji">${pc >= 80 ? '🎉' : pc >= 50 ? '💪' : '📚'}</div><div class="score">${ok} / ${list.length}</div>
      <div class="msg">${pc >= 80 ? 'Excellent, continue comme ça !' : pc >= 50 ? 'Pas mal ! Les ratés reviendront demain.' : 'Relis la leçon, les ratés reviendront demain.'}</div></div>
-     <button class="btn p" id="cont">Continuer</button>
-     ${miss.length ? `<button class="btn s" id="redo">Refaire mes ${miss.length} erreur${miss.length > 1 ? 's' : ''}</button><h2>À revoir</h2>${miss.map(k => signHTML(IDX[k])).join('')}` : ''}`;
+     <button class="btn p" id="cont">${contLabel || 'Continuer'}</button>
+     ${miss.length && !contLabel ? `<button class="btn s" id="redo">Refaire mes ${miss.length} erreur${miss.length > 1 ? 's' : ''}</button><h2>À revoir</h2>${miss.map(k => signHTML(IDX[k])).join('')}` : ''}`;
     $('cont').onclick = onEnd;
     if ($('redo')) $('redo').onclick = () => quiz(miss, title + ' · erreurs', onEnd);
     window.scrollTo(0, 0);
@@ -424,8 +596,11 @@ function quiz(keys, title, onEnd) {
 function pause(onEnd) {
   const learned = ALLK.filter(k => S.learned[BLK[k]] != null);
   const base = learned.length >= 10 ? learned : ALLK.filter(k => !SELF.has(BLK[k]));
-  const pick = [...new Set([...shuffle(errKeys()).slice(0, 4), ...shuffle(dueKeys()).slice(0, 3), ...shuffle(base)])].slice(0, 10);
-  quiz(pick, 'Pause café ☕', onEnd);
+  const pick = [...new Set([...shuffle(errKeys()).slice(0, 3), ...shuffle(dueKeys()).slice(0, 2), ...shuffle(base)])].slice(0, 6);
+  // 4 diapos : d'abord celles à revoir, puis des diapos jamais vues, sinon au hasard
+  const all = Object.keys(SLD).map(Number).filter(i => SLD[i].q.k);
+  const slides = [...new Set([...dRev().slice(0, 2), ...shuffle(all.filter(i => !S.dm[i])), ...shuffle(all)])].slice(0, 4);
+  quiz(pick, 'Pause café ☕ · panneaux', () => serie('rev', onEnd, slides, 'Pause café ☕ · diapos'), 'Passer aux 4 diapos ›');
 }
 
 /* ================= Onglet Examen ================= */
@@ -452,15 +627,16 @@ function examTab() {
   V.querySelectorAll('[data-s]').forEach(b => b.onclick = () => serie(b.dataset.s, back));
   V.querySelectorAll('a[data-f]').forEach(a => a.onclick = e => { e.preventDefault(); const s = a.dataset.f; serie(s, back, S.serr[s].slice()); });
 }
-function serie(s, back, only) {
+function serie(s, back, only, label) {
   sub(true);
-  const all = SER[s], list = only ? all.filter(x => only.includes(x.i)) : all;
+  const R = s === 'rev', all = R ? only.map(i => SLD[i].q) : SER[s], list = R ? all : only ? all.filter(x => only.includes(x.i)) : all;
   let n = 0, ok = 0, sel = new Set(), done = false; const wrong = [];
   function finish() {
     stopT();
     if (!only && (S.ser[s] == null || ok > S.ser[s])) S.ser[s] = ok;
-    S.serr[s] = wrong.slice();
-    S.hist.push({d: dayNum(), type: 'serie', t: 'Série ' + s + (only ? ' · fautes' : ''), ok, tot: list.length, part: !!only});
+    if (!R) S.serr[s] = wrong.slice();
+    if (!only && !label) pushResult('serie', 'Série ' + s, ok, list.length, wrong);
+    S.hist.push({d: dayNum(), type: 'serie', t: label || (R ? 'Révision des diapos' : null) || 'Série ' + s + (only ? ' · fautes' : ''), ok, tot: list.length, part: !!only});
     S.days[dayNum()] = 1; save();
     const good = ok >= list.length - 5 && !only;
     V.innerHTML = `<div class="result"><div class="emoji">${good ? '🎉' : '💪'}</div><div class="score">${ok} / ${list.length}</div>
@@ -476,7 +652,7 @@ function serie(s, back, only) {
     if (n >= list.length) return finish();
     const it = list[n]; sel = new Set(); done = false;
     V.innerHTML = `<div class="ftop"><button class="x" id="qx" aria-label="Quitter">✕</button><div class="pbar"><i style="width:${n / list.length * 100}%"></i></div><span class="cnt">${n + 1}/${list.length}</span></div>
-     <div class="qtitle">Série ${s}${only ? ' · mes fautes' : ''} · ${ok} juste(s)</div>
+     <div class="qtitle">${label ? label + ' · série ' + SLD[it.i].s : R ? 'Révision · série ' + SLD[it.i].s : 'Série ' + s + (only ? ' · mes fautes' : '')} · ${ok} juste(s)</div>
      ${S.timer ? `<div class="tbar" id="tb"><i id="tbi" style="width:100%"></i></div><div class="tnum" id="tn">${S.timer}</div>` : ''}
      <div class="slide"><img src="${it.q}" alt=""></div>
      <div class="opts">${'ABCD'.split('').map(l => `<button data-l="${l}">${l}</button>`).join('')}</div>
@@ -502,13 +678,22 @@ function serie(s, back, only) {
     if (done) return; done = true; stopT(); const it = list[n];
     if (!it.k) {
       V.querySelector('.opts').outerHTML = '<div class="card small mute" style="margin-top:12px">Correction absente pour cette diapo : dis toi-même si tu avais juste.</div><div class="row"><button class="btn r" id="ko">✗ Faux</button><button class="btn g" id="okb">✓ Juste</button></div>';
-      $('val').remove(); $('okb').onclick = () => { ok++; n++; step(); }; $('ko').onclick = () => { wrong.push(it.i); n++; step(); }; return;
+      $('val').remove(); $('okb').onclick = () => { ok++; dAnswer(it.i, true); save(); n++; step(); }; $('ko').onclick = () => { wrong.push(it.i); dAnswer(it.i, false); save(); n++; step(); }; return;
     }
     const good = new Set(it.k.split('')), right = sel.size === good.size && [...sel].every(x => good.has(x));
     V.querySelectorAll('.opts button').forEach(b => { const l = b.dataset.l; b.classList.remove('sel'); if (good.has(l)) b.classList.add('good'); else if (sel.has(l)) b.classList.add('bad'); });
     if (right) ok++; else wrong.push(it.i);
-    $('vd').innerHTML = right ? '<div class="verdict ok">✓ Juste</div>' : `<div class="verdict ko">✗ ${sel.size ? 'Faux' : 'Temps écoulé'} – réponse : ${it.k.split('').join(' + ')}</div>`;
-    if (it.e) $('vd').innerHTML += `<div class="expl">💡 ${it.e}</div>`;
+    dAnswer(it.i, right); save();
+    let h = right ? '<div class="verdict ok">✓ Juste</div>' : `<div class="verdict ko">✗ ${sel.size ? 'Faux' : 'Temps écoulé'} – réponse : ${it.k.split('').join(' + ')}</div>`;
+    const a = !right && ((window.ANNO || {})[SLD[it.i].s] || {})[it.i];
+    if (a && a.c.length) { // montre les indices à repérer
+      const sl = V.querySelector('.slide'); sl.className = 'dslide'; sl.insertAdjacentHTML('beforeend', hlHTML(a));
+      requestAnimationFrame(() => requestAnimationFrame(() => sl.classList.add('show')));
+      h += '<div class="small mute" style="margin-top:10px"><b>À repérer sur la diapo :</b></div>' + cuesHTML(a) + (a.m ? `<div class="answer"><span class="k">${it.k.split('').join(' + ')}</span><span class="t">${a.m}</span></div>` : '');
+    }
+    if (!right) h += '<div class="small mute" style="margin-top:8px">↻ Cette diapo reviendra demain dans tes révisions.</div>';
+    if (it.e) h += `<div class="expl">💡 ${it.e}</div>`;
+    $('vd').innerHTML = h;
     const v = $('val'); v.textContent = 'Suivant ›'; v.onclick = () => { stopT(); n++; step(); };
     if (right && !it.e) TIMER = setTimeout(() => { TIMER = null; n++; step(); }, 900);
   }
@@ -571,9 +756,10 @@ function exam(s, back) {
   }
   function correct() {
     const keys = list.map(x => x.k); let ok = 0; const wrong = [];
-    list.forEach((it, q) => { if (!it.k) return; const g = new Set(it.k.split('')); if (ans[q].size === g.size && [...ans[q]].every(x => g.has(x))) ok++; else wrong.push(q); });
+    list.forEach((it, q) => { if (!it.k) return; const g = new Set(it.k.split('')), r = ans[q].size === g.size && [...ans[q]].every(x => g.has(x)); dAnswer(it.i, r); if (r) ok++; else wrong.push(q); });
     const tot = list.filter(x => x.k).length, pass = tot - ok <= 5;
     if (s !== 'rnd') { const prev = S.exb[s] ? parseInt(S.exb[s]) : -1; if (ok > prev) S.exb[s] = ok + '/' + tot; }
+    pushResult('exam', s === 'rnd' ? 'Examen aléatoire' : 'Examen série ' + s, ok, tot, wrong.map(q => list[q].i));
     S.hist.push({d: dayNum(), type: 'exam', t: s === 'rnd' ? 'Examen aléatoire' : 'Examen série ' + s, ok, tot}); S.days[dayNum()] = 1; save();
     V.innerHTML = `<div class="result"><div class="emoji">${pass ? '🎉' : '📚'}</div><div class="score">${ok} / ${tot}</div>
      <div class="msg">${pass ? 'Admis (5 fautes maximum) !' : 'Pas encore : ' + (tot - ok) + ' fautes. Revois-les ci-dessous.'}</div></div>
@@ -589,9 +775,34 @@ function exam(s, back) {
   step();
 }
 
+/* ================= Mes erreurs ================= */
+function errorsView(back) {
+  sub();
+  const ek = errKeys(), de = dErr(), dr = dRev();
+  const thumbs = de.slice().sort((a, b) => S.dm[b].w - S.dm[a].w).slice(0, 12);
+  V.innerHTML = `<h1>Mes erreurs</h1>
+  <div class="card small">↻ Ce que tu rates revient tout seul : <b>le lendemain</b>, puis <b>3 jours</b> après, puis <b>une semaine</b> après. Une erreur disparaît quand tu la réussis <b>2 fois de suite</b>.</div>
+  <h2>Diapos d'examen</h2>
+  ${de.length ? `<div class="card">
+    <div class="small mute">${de.length} diapo${de.length > 1 ? 's' : ''} ratée${de.length > 1 ? 's' : ''} · ${dr.length} à revoir aujourd'hui</div>
+    <div class="thumbs">${thumbs.map(i => `<div><img src="${SLD[i].q.q}" alt="" loading="lazy"><span>S${SLD[i].s}${S.dm[i].w > 1 ? ' · ✗' + S.dm[i].w : ''}</span></div>`).join('')}</div>
+    ${dr.length ? `<button class="btn p" id="e-dr">🎬 Revoir les ${dr.length} diapos du jour</button>` : ''}
+    <button class="btn ${dr.length ? 's' : 'p'}" id="e-da">Revoir toutes mes diapos ratées</button></div>`
+   : '<div class="card empty">Aucune diapo ratée pour l\'instant. Fais une série dans l\'onglet Examen : tes fautes arriveront ici.</div>'}
+  <h2>Panneaux</h2>
+  ${ek.length ? `<div class="card"><div class="small mute">${ek.length} panneau${ek.length > 1 ? 'x' : ''} à retravailler</div>
+    <button class="btn p" id="e-pa">🚦 Revoir mes panneaux ratés</button></div>`
+   : '<div class="card empty">Aucun panneau raté 👍</div>'}
+  <button class="btn s" id="e-bk">‹ Retour</button>`;
+  if ($('e-dr')) $('e-dr').onclick = () => serie('rev', back, dr);
+  if ($('e-da')) $('e-da').onclick = () => serie('rev', back, shuffle(de).slice(0, 30));
+  if ($('e-pa')) $('e-pa').onclick = () => quiz(ek, 'Mes erreurs', back);
+  $('e-bk').onclick = back;
+}
+
 /* ================= Onglet Progrès ================= */
 function prog() {
-  const rd = readiness(), ec = errKeys().length;
+  const rd = readiness(), ec = errKeys().length + dErr().length;
   const exams = S.hist.filter(h => h.type === 'exam');
   const be = exams.reduce((a, h) => !a || h.ok / h.tot > a.ok / a.tot ? h : a, null), bestEx = be ? be.ok + '/' + be.tot : '–';
   const hist = S.hist.slice(-10).reverse();
@@ -601,23 +812,29 @@ function prog() {
    <div class="small mute" style="margin-top:6px">${examPart() == null ? 'Fais un examen blanc ou une série pour mesurer ton niveau d\'examen.' : 'Calculé sur tes panneaux maîtrisés et tes 3 derniers examens ou séries.'}</div>
    <div class="stats"><div class="stat"><b>${masteredCount()}</b><span>panneaux maîtrisés / ${ALLK.length}</span></div><div class="stat"><b>🔥 ${streak()}</b><span>jours d'affilée</span></div><div class="stat"><b>${bestEx}</b><span>meilleur examen blanc</span></div></div>
   </div>
-  ${ec ? `<button class="btn r" id="err">❌ Revoir mes ${ec} erreur${ec > 1 ? 's' : ''}</button>` : ''}
+  ${ec ? `<button class="btn r" id="err">❌ Mes erreurs : ${ec} à retravailler</button>` : ''}
   <h2>Par thème</h2>
   <div class="card">${ORDER.map(b => { const p = Math.round(mastery(keysOf(b)) * 100); return `<div class="th"><b>${B[b].n}</b><span class="mute">${p} %</span></div><div class="bar ${p >= 80 ? 'ok' : ''}"><i style="width:${p}%"></i></div>`; }).join('')}</div>
   <h2>Historique</h2>
   <div class="card">${hist.length ? hist.map(h => `<div class="hist"><span>${h.t}<br><span class="small mute">${fmt(h.d)}</span></span><span class="sc">${h.ok} / ${h.tot}</span></div>`).join('') : '<div class="empty">Tes tests apparaîtront ici.</div>'}</div>
   <h2>Mon profil</h2>
+  ${S.cloud ? `<div class="card acct"><div class="small">🏫 <b>${esc(S.cloud.ecole.nom)}</b></div>
+   <div class="small" style="margin-top:4px">👤 Moniteur : <b>${S.cloud.moniteur ? esc(S.cloud.moniteur.nom) : 'pas encore choisi'}</b> · <a href="#" id="chm">changer</a></div>
+   <div class="small mute" style="margin-top:4px">📱 ${esc(S.cloud.tel)} · ${S.q.length ? '⏳ ' + S.q.length + ' résultat(s) en attente d\'envoi' : S.syncAt ? '✓ Synchronisé ' + fmt(dayNum(new Date(S.syncAt))) : 'pas encore synchronisé'}</div></div>` : ''}
   <div class="card"><div class="small">${S.name ? '<b>' + esc(S.name) + '</b> · ' : ''}Examen le <b>${fmt(S.exam)}</b> · <b>${S.min} min</b> par jour</div>
    <button class="btn s" id="edit">Modifier mon profil</button>
-   <button class="btn r" id="reset">Effacer toute ma progression</button></div>
+   <button class="btn r" id="reset">Effacer toute ma progression</button>
+   ${S.cloud ? '<button class="btn s" id="logout">Se déconnecter de ce téléphone</button>' : ''}</div>
   <button class="item" id="credits"><span class="badge">©</span><div class="bd"><div class="t">Crédits des images</div><div class="d">Panneaux officiels : Wikimedia Commons</div></div><span class="chev">›</span></button>
   <p class="small mute" style="text-align:center">Fonctionne sans internet · ${ALLK.length} panneaux · ${SN.length} séries</p>`;
-  if ($('err')) $('err').onclick = () => quiz(errKeys(), 'Mes erreurs', () => goTab('prog'));
+  if ($('err')) $('err').onclick = () => errorsView(() => goTab('prog'));
   $('edit').onclick = () => onboarding(true);
+  if ($('chm')) $('chm').onclick = e => { e.preventDefault(); choisirMoniteur(); };
+  if ($('logout')) $('logout').onclick = deconnexion;
   $('credits').onclick = creditsView;
   $('reset').onclick = () => {
     if (!confirm('Effacer toute ta progression ? Cette action est définitive.')) return;
-    const keep = {name: S.name, exam: S.exam, min: S.min, onb: true};
+    const keep = {name: S.name, exam: S.exam, min: S.min, onb: true, cloud: S.cloud, q: S.q};
     S = Object.assign(defaults(), keep); buildToday(true); save(); goTab('home'); toast('Progression effacée');
   };
 }
@@ -634,6 +851,9 @@ function creditsView() {
 
 /* ================= Démarrage ================= */
 renderTab();
+if (Cloud.on && S.cloud) { syncNow(true); majProfil(); }
+window.addEventListener('online', () => syncNow(true));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') syncNow(true); });
 // Pas de service worker dans l'APK (fichiers déjà locaux) ; ?sw=1 pour le tester en local
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && (location.hostname !== 'localhost' || location.search.includes('sw=1'))) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

@@ -65,6 +65,8 @@ console.log(`data.js : ${Object.keys(B).length} thèmes, ${Object.keys(SER).leng
 
 // 3. Interface ----------------------------------------------------------
 for (const f of fs.readdirSync(SRC)) fs.copyFileSync(path.join(SRC, f), path.join(OUT, f));
+// Client Supabase (comptes, résultats envoyés au moniteur)
+fs.copyFileSync(path.join(ROOT, 'node_modules', '@supabase', 'supabase-js', 'dist', 'umd', 'supabase.js'), path.join(OUT, 'supabase.js'));
 
 // 4. Icônes ------------------------------------------------------------
 const iconSvg = (pad) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
@@ -106,7 +108,7 @@ fs.writeFileSync(path.join(OUT, 'sw.js'), `const CACHE='code-route-${version}';
 const FILES=${JSON.stringify(files)};
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
-self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;
+self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).origin!==location.origin)return;
  e.respondWith(caches.match(e.request,{ignoreSearch:true}).then(r=>r||fetch(e.request).catch(()=>caches.match('index.html'))))});
 `);
 console.log(`sw.js : ${files.length} fichiers en cache (version ${version})`);

@@ -212,3 +212,17 @@ body.nonav .nav{display:none}
 .answer .t{font-weight:700}
 .memo{font-size:.92rem;margin-top:10px}
 .nav2{display:flex;gap:10px;margin-top:8px}.nav2 .btn{margin:4px 0}
+/* mes erreurs */
+.thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0 4px}
+.thumbs div{position:relative;border-radius:8px;overflow:hidden;background:#000}
+.thumbs img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
+.thumbs span{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.7);color:#fff;font-size:.68rem;font-weight:700;padding:1px 6px;border-radius:6px}
+/* compte */
+.lnk{background:none;border:0;color:var(--pri);font-weight:700;padding:14px;margin-top:4px;font-size:.95rem}
+.field.up{text-transform:uppercase;letter-spacing:.12em;font-weight:800;text-align:center;font-size:1.3rem}
+select.field{appearance:auto;background:var(--card)}
+.onb label.small{display:block;margin:12px 0 6px}
+.onb .field+.field{margin-top:8px}
+.ecole{display:flex;gap:12px;align-items:center;background:var(--pri-soft);border-radius:16px;padding:12px 14px;margin-bottom:16px;font-size:1.6rem}
+.ecole b{display:block;font-size:1rem}.ecole span{font-size:.8rem;color:var(--mute)}
+.warn+.field,.onb .warn{margin:10px 0}
