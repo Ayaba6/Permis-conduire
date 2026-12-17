@@ -94,6 +94,14 @@ declare
   e   ecoles;
   mid uuid;
 begin
+  -- Candidat individuel : sans auto-école (il pourra en rejoindre une plus tard)
+  if coalesce(trim(m->>'ecole'), '') = '' then
+    if r <> 'candidat' then raise exception 'ECOLE_INVALIDE'; end if;
+    insert into profils (id, ecole_id, role, nom, telephone)
+    values (new.id, null, 'candidat', left(trim(coalesce(m->>'nom', 'Sans nom')), 60), m->>'telephone');
+    insert into progression (candidat_id) values (new.id);
+    return new;
+  end if;
   select * into e from ecoles where code = upper(m->>'ecole');
   if e.id is null or not e.actif then raise exception 'ECOLE_INVALIDE'; end if;
   if r = 'candidat' then
@@ -160,7 +168,9 @@ declare p profils; ecole_ok boolean;
 begin
   select * into p from profils where id = new.candidat_id;
   select e.actif into ecole_ok from ecoles e where e.id = p.ecole_id;
-  if p.id is null or p.role <> 'candidat' or not p.actif or not coalesce(ecole_ok, false) then raise exception 'COMPTE_INACTIF'; end if;
+  if p.id is null or p.role <> 'candidat' or not p.actif or (p.ecole_id is not null and not coalesce(ecole_ok, false)) then
+    raise exception 'COMPTE_INACTIF';
+  end if;
   new.ecole_id := p.ecole_id; new.moniteur_id := p.moniteur_id;
   return new;
 end $$;
@@ -187,8 +197,24 @@ drop trigger if exists avant_profil on public.profils;
 create trigger avant_profil before update on public.profils
   for each row execute function public.avant_profil();
 
+-- Un candidat (individuel ou non) rejoint une auto-école
+create or replace function public.rejoindre_ecole(p_code text, p_moniteur uuid default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare e ecoles;
+begin
+  if coalesce(public.mon_role(), '') <> 'candidat' then raise exception 'INTERDIT'; end if;
+  select * into e from ecoles where code = upper(trim(p_code));
+  if e.id is null or not e.actif then raise exception 'ECOLE_INVALIDE'; end if;
+  if p_moniteur is not null and not exists (
+    select 1 from profils where id = p_moniteur and ecole_id = e.id and role in ('moniteur', 'gerant')) then
+    raise exception 'MONITEUR_INVALIDE';
+  end if;
+  update profils set ecole_id = e.id, moniteur_id = p_moniteur where id = auth.uid();
+end $$;
+revoke execute on function public.rejoindre_ecole(text, uuid) from anon;
+
 -- Version du schéma (permet à l'appli de vérifier que la base est à jour)
-create or replace function public.schema_version() returns int language sql immutable as $ select 2 $;
+create or replace function public.schema_version() returns int language sql immutable as $$ select 3 $$;
 grant execute on function public.schema_version() to anon, authenticated;
 
 -- ---------- Droits ----------------------------------------------------

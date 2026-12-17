@@ -60,10 +60,14 @@ const Cloud = (() => {
     const id = await uid(); if (!id) return null;
     const p = chk(await sb.from('profils').select('id, nom, telephone, role, actif, moniteur_id, ecole_id').eq('id', id).maybeSingle());
     if (!p) return null;
-    const e = chk(await sb.from('ecoles').select('code, nom, ville, actif').eq('id', p.ecole_id).maybeSingle());
+    const e = p.ecole_id ? chk(await sb.from('ecoles').select('code, nom, ville, actif').eq('id', p.ecole_id).maybeSingle()) : null;
     let m = null;
     if (p.moniteur_id) m = chk(await sb.from('profils').select('id, nom').eq('id', p.moniteur_id).maybeSingle());
     return Object.assign(p, {ecole: e, moniteur: m});
+  }
+  async function rejoindre(code, mid) {
+    chk(await sb.rpc('rejoindre_ecole', {p_code: code, p_moniteur: mid || null}));
+    return profil();
   }
   async function changerMoniteur(mid) {
     const id = await uid();
@@ -88,5 +92,5 @@ const Cloud = (() => {
     return r && r.data && Object.keys(r.data).length ? r.data : null;
   }
 
-  return {on, sb, tel, telOk, err, ecole, verifierCode, inscrire, connecter, deconnecter, uid, profil, changerMoniteur, envoyer, sauver, charger};
+  return {on, sb, tel, telOk, err, ecole, verifierCode, inscrire, connecter, deconnecter, uid, profil, rejoindre, changerMoniteur, envoyer, sauver, charger};
 })();

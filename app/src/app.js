@@ -29,7 +29,7 @@ const fmt = n => { const d = fromNum(n); return JS[d.getDay()] + ' ' + d.getDate
 /* ================= État ================= */
 function defaults() {
   return {name: '', exam: null, min: 25, onb: false, tab: 'home', m: {}, learned: {}, days: {}, today: null,
-    ser: {}, exb: {}, serr: {}, dm: {}, dl: {}, hist: [], cloud: null, q: [], timer: 10, exT: 5, exOrd: 'lig'};
+    ser: {}, exb: {}, serr: {}, dm: {}, dl: {}, hist: [], cloud: null, q: [], solo: false, timer: 10, exT: 5, exOrd: 'lig'};
 }
 function load() {
   let raw = null; try { raw = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
@@ -152,8 +152,8 @@ function goTab(t) {
 window.addEventListener('popstate', () => { stopT(); inSub = false; renderTab(); });
 function renderTab() {
   stopT();
-  if (Cloud.on && !S.cloud) return compte(() => S.onb ? renderTab() : onboarding());
-  if (Cloud.on && S.cloud.bloque) return bloque();
+  if (Cloud.on && !S.cloud && !S.solo) return compte(() => S.onb ? renderTab() : onboarding());
+  if (Cloud.on && S.cloud && S.cloud.bloque) return bloque();
   if (!S.onb) return onboarding();
   document.body.classList.remove('nonav');
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
@@ -230,7 +230,7 @@ function onboarding(edit) {
 /* ================= Compte (auto-école, moniteur) ================= */
 const cloudData = () => { const d = Object.assign({}, S); delete d.cloud; delete d.q; delete d.syncAt; return d; };
 const resume = () => ({pret: readiness(), serie_jours: streak(), maitrises: masteredCount(), date_examen: S.exam ? isoOf(S.exam) : null});
-const slim = p => ({id: p.id, nom: p.nom, tel: p.telephone, ecole: {code: p.ecole.code, nom: p.ecole.nom}, moniteur: p.moniteur ? {id: p.moniteur.id, nom: p.moniteur.nom} : null});
+const slim = p => ({id: p.id, nom: p.nom, tel: p.telephone, ecole: p.ecole ? {code: p.ecole.code, nom: p.ecole.nom} : null, moniteur: p.moniteur ? {id: p.moniteur.id, nom: p.moniteur.nom} : null});
 function pushResult(type, titre, ok, tot, fautes) {
   if (!Cloud.on || !S.cloud) return;
   S.q.push({cid: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), type, titre, ok, tot, fautes, at: new Date().toISOString()});
@@ -256,7 +256,7 @@ async function majProfil() { // moniteur changé par le gérant, école désacti
   try {
     const p = await Cloud.profil();
     if (!p) return;
-    const bloque = !p.actif || !p.ecole || !p.ecole.actif;
+    const bloque = !p.actif || (!!p.ecole_id && (!p.ecole || !p.ecole.actif));
     S.cloud = Object.assign(slim(p), {bloque}); save();
     if (bloque) renderTab();
   } catch (e) { console.warn('Profil', e); }
@@ -264,7 +264,7 @@ async function majProfil() { // moniteur changé par le gérant, école désacti
 function bloque() {
   document.body.classList.add('nonav');
   V.innerHTML = `<div class="onb"><img class="logo" src="icons/icon-192.png" alt="">
-   <h1>Accès suspendu</h1><p>L'accès de <b>${esc(S.cloud.ecole.nom)}</b> à l'application est suspendu, ou ton compte a été désactivé. Rapproche-toi de ton auto-école.</p>
+   <h1>Accès suspendu</h1><p>L'accès ${S.cloud.ecole ? 'de <b>' + esc(S.cloud.ecole.nom) + '</b> ' : ''}à l'application est suspendu, ou ton compte a été désactivé. Rapproche-toi de ton auto-école.</p>
    <div class="sp"></div><button class="btn p" id="rt">Réessayer</button><button class="btn s" id="lo">Changer de compte</button></div>`;
   $('rt').onclick = async () => { await majProfil(); if (S.cloud && !S.cloud.bloque) { renderTab(); toast('Accès rétabli 👍'); } else toast('Toujours suspendu'); };
   $('lo').onclick = deconnexion;
@@ -289,13 +289,21 @@ async function choisirMoniteur() {
     catch (e) { toast(Cloud.err(e)); }
   });
 }
-function compte(done) {
+// opts.mode : 'code' (choisir son auto-école), 'solo' (compte sans auto-école), 'join' (compte existant qui rejoint une école)
+function compte(done, opts) {
+  opts = opts || {};
   stopT(); document.body.classList.add('nonav');
   const url = new URLSearchParams(location.search).get('ecole');
-  let mode = 'code', E = null, code = (url || localStorage.getItem('cr-ecole') || '').toUpperCase();
+  const join = opts.mode === 'join';
+  let mode = {solo: 'inscr', login: 'login'}[opts.mode] || 'code', E = null, code = (url || localStorage.getItem('cr-ecole') || '').toUpperCase();
   const busy = (b, t) => { b.disabled = true; b.dataset.t = b.textContent; b.textContent = t || 'Patiente…'; };
   const free = b => { b.disabled = false; b.textContent = b.dataset.t; };
-  const offline = () => navigator.onLine ? '' : '<div class="warn">📶 Pas de connexion : il faut internet pour l\'inscription (une seule fois). Ensuite l\'appli marche hors ligne.</div>';
+  const offline = () => navigator.onLine ? '' : '<div class="warn">📶 Pas de connexion : il faut internet pour cette étape (une seule fois). Ensuite l\'appli marche hors ligne.</div>';
+  const pinFields = () => `<label class="small mute" for="pn">Choisis un code secret (4 à 6 chiffres)</label><input id="pn" class="field" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="••••">
+        <input id="pn2" class="field" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Retape ton code">
+        <div class="small mute">🔒 Avec ton numéro et ce code, tu retrouves ta progression sur un autre téléphone. Ne le donne à personne.</div>`;
+  const moniteurs = () => `<label class="small mute" for="mo">Ton moniteur</label>
+        <select id="mo" class="field"><option value="">Je ne sais pas encore</option>${E.moniteurs.map(m => `<option value="${m.id}">${esc(m.nom)}</option>`).join('')}</select>`;
   async function chercher(btn) {
     const c = ($('ec') ? $('ec').value : code).trim().toUpperCase();
     if (!/^[A-Z0-9]{3,12}$/.test(c)) return toast('Entre le code donné par ton auto-école');
@@ -306,41 +314,54 @@ function compte(done) {
       code = E.code; localStorage.setItem('cr-ecole', code); mode = 'inscr'; draw();
     } catch (e) { if (btn) free(btn); toast(Cloud.err(e)); }
   }
-  async function connecter(after) {
+  function fini(p, msg) {
+    S.cloud = slim(p); S.solo = !p.ecole; if (!S.name) S.name = p.nom.split(' ')[0];
+    save(); syncNow(true); if (msg) toast(msg); done();
+  }
+  async function connecter() {
     const p = await Cloud.connecter($('tl').value, $('pn').value);
     if (!p) throw new Error('Profil introuvable');
     if (p.role !== 'candidat') { await Cloud.deconnecter(); throw new Error('Ce compte est un compte moniteur : utilise l\'espace moniteur.'); }
-    const remote = after ? null : await Cloud.charger();
+    const remote = await Cloud.charger();
     if (remote && remote.onb && (!S.onb || confirm('Ton compte a déjà une progression. La reprendre sur ce téléphone ?'))) S = Object.assign(defaults(), remote);
-    S.cloud = slim(p); if (!S.name) S.name = p.nom.split(' ')[0];
-    save(); syncNow(true); done();
+    fini(p, 'Bon retour 👋');
   }
   function draw() {
     if (mode === 'code') {
       V.innerHTML = `<div class="onb"><img class="logo" src="icons/icon-192.png" alt="">
-        <h1>Ton auto-école</h1><p>Entre le code que ton auto-école t'a donné. Tes résultats d'examen blanc seront envoyés à ton moniteur.</p>
+        <h1>${join ? 'Rejoindre mon auto-école' : 'Ton auto-école'}</h1><p>Entre le code que ton auto-école t'a donné. Tes résultats d'examen blanc seront envoyés à ton moniteur.</p>
         ${offline()}<input id="ec" class="field up" maxlength="12" autocomplete="off" autocapitalize="characters" placeholder="Ex. SAHEL" value="${esc(code)}">
         <div class="sp"></div><button class="btn p" id="nx">Continuer</button>
-        <button class="lnk" id="lg">J'ai déjà un compte</button></div>`;
+        ${opts.cancel ? '<button class="btn s" id="cn">Annuler</button>' : `<button class="btn s" id="solo">🎯 Je m'entraîne seul, sans auto-école</button>
+        <button class="lnk" id="lg">J'ai déjà un compte</button>`}</div>`;
       $('ec').onkeydown = e => { if (e.key === 'Enter') $('nx').click(); };
       $('nx').onclick = () => chercher($('nx'));
-      $('lg').onclick = () => { mode = 'login'; draw(); };
-    } else if (mode === 'inscr') {
+      if ($('cn')) $('cn').onclick = done;
+      if ($('lg')) $('lg').onclick = () => { mode = 'login'; draw(); };
+      if ($('solo')) $('solo').onclick = () => { S.solo = true; save(); toast('Tu pourras rejoindre une auto-école plus tard, dans Progrès'); done(); };
+    } else if (mode === 'inscr' && join) {
       V.innerHTML = `<div class="onb">
         <div class="ecole">🏫 <div><b>${esc(E.nom)}</b><span>${esc(E.ville || '')} · code ${esc(E.code)}</span></div></div>
+        <h1>Rejoindre cette auto-école</h1><p>Ton moniteur verra tes résultats d'examen blanc et ta progression.</p>
+        ${moniteurs()}${offline()}<div class="sp"></div>
+        <div class="row"><button class="btn s" id="pv">Retour</button><button class="btn p" id="ok">Rejoindre</button></div></div>`;
+      $('pv').onclick = () => { mode = 'code'; draw(); };
+      $('ok').onclick = async () => {
+        const b = $('ok'); busy(b, 'Patiente…');
+        try { fini(await Cloud.rejoindre(E.code, $('mo').value), 'Bienvenue chez ' + E.nom + ' ✓'); } catch (e) { free(b); toast(Cloud.err(e)); }
+      };
+    } else if (mode === 'inscr') {
+      V.innerHTML = `<div class="onb">
+        ${E ? `<div class="ecole">🏫 <div><b>${esc(E.nom)}</b><span>${esc(E.ville || '')} · code ${esc(E.code)}</span></div></div>` : '<div class="ecole">🎯 <div><b>Sans auto-école</b><span>Tu pourras en rejoindre une plus tard</span></div></div>'}
         <h1>Crée ton compte</h1>
         <label class="small mute" for="nm">Nom et prénom</label><input id="nm" class="field" maxlength="60" autocomplete="name" placeholder="Ex. Awa Ouédraogo">
         <label class="small mute" for="tl">Numéro de téléphone</label><input id="tl" class="field" type="tel" inputmode="tel" autocomplete="tel" placeholder="Ex. 70 12 34 56">
-        <label class="small mute" for="mo">Ton moniteur</label>
-        <select id="mo" class="field"><option value="">Je ne sais pas encore</option>${E.moniteurs.map(m => `<option value="${m.id}">${esc(m.nom)}</option>`).join('')}</select>
-        <label class="small mute" for="pn">Choisis un code secret (4 à 6 chiffres)</label><input id="pn" class="field" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="••••">
-        <input id="pn2" class="field" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="Retape ton code">
-        <div class="small mute">🔒 Avec ton numéro et ce code, tu retrouves ta progression sur un autre téléphone. Ne le donne à personne.</div>
+        ${E ? moniteurs() : ''}${pinFields()}
         ${offline()}<div class="sp"></div>
-        <div class="row"><button class="btn s" id="pv">Retour</button><button class="btn p" id="ok">Créer mon compte</button></div>
-        <button class="lnk" id="lg">J'ai déjà un compte</button></div>`;
-      $('pv').onclick = () => { mode = 'code'; draw(); };
-      $('lg').onclick = () => { mode = 'login'; draw(); };
+        <div class="row"><button class="btn s" id="pv">${E ? 'Retour' : 'Annuler'}</button><button class="btn p" id="ok">Créer mon compte</button></div>
+        ${opts.cancel ? '' : '<button class="lnk" id="lg">J\'ai déjà un compte</button>'}</div>`;
+      $('pv').onclick = () => { if (E) { mode = 'code'; draw(); } else done(); };
+      if ($('lg')) $('lg').onclick = () => { mode = 'login'; draw(); };
       $('ok').onclick = async () => {
         const nm = $('nm').value.trim(), tl = $('tl').value, pn = $('pn').value.trim();
         if (nm.length < 3) return toast('Écris ton nom et ton prénom');
@@ -349,9 +370,7 @@ function compte(done) {
         if (pn !== $('pn2').value.trim()) return toast('Les deux codes sont différents');
         const b = $('ok'); busy(b, 'Création…');
         try {
-          const p = await Cloud.inscrire({ecole: E.code, nom: nm, telephone: tl, code: pn, moniteur_id: $('mo').value});
-          S.cloud = slim(p); if (!S.name) S.name = nm.split(' ').slice(-1)[0];
-          save(); syncNow(true); toast('Compte créé ✓'); done();
+          fini(await Cloud.inscrire({ecole: E ? E.code : '', nom: nm, telephone: tl, code: pn, moniteur_id: E ? $('mo').value : ''}), 'Compte créé ✓');
         } catch (e) { free(b); toast(Cloud.err(e)); }
       };
     } else {
@@ -362,18 +381,18 @@ function compte(done) {
         ${offline()}<div class="sp"></div>
         <div class="row"><button class="btn s" id="pv">Retour</button><button class="btn p" id="ok">Me connecter</button></div>
         <div class="small mute" style="text-align:center;margin-top:10px">Code oublié ? Demande à ton auto-école.</div></div>`;
-      $('pv').onclick = () => { mode = 'code'; draw(); };
+      $('pv').onclick = () => { if (opts.mode === 'login') return done(); mode = opts.mode === 'solo' ? 'inscr' : 'code'; draw(); };
       $('pn').onkeydown = e => { if (e.key === 'Enter') $('ok').click(); };
       $('ok').onclick = async () => {
         if (!Cloud.telOk($('tl').value)) return toast('Numéro de téléphone incorrect');
         const b = $('ok'); busy(b, 'Connexion…');
-        try { await connecter(); toast('Bon retour 👋'); } catch (e) { free(b); toast(Cloud.err(e)); }
+        try { await connecter(); } catch (e) { free(b); toast(Cloud.err(e)); }
       };
     }
     window.scrollTo(0, 0);
   }
   draw();
-  if (url && !S.cloud) chercher();
+  if (url && !S.cloud && !join) chercher();
 }
 
 /* ================= Onglet Accueil ================= */
@@ -818,7 +837,12 @@ function prog() {
   <h2>Historique</h2>
   <div class="card">${hist.length ? hist.map(h => `<div class="hist"><span>${h.t}<br><span class="small mute">${fmt(h.d)}</span></span><span class="sc">${h.ok} / ${h.tot}</span></div>`).join('') : '<div class="empty">Tes tests apparaîtront ici.</div>'}</div>
   <h2>Mon profil</h2>
-  ${S.cloud ? `<div class="card acct"><div class="small">🏫 <b>${esc(S.cloud.ecole.nom)}</b></div>
+  ${Cloud.on && !S.cloud ? `<div class="card acct"><div class="small"><b>🎯 Tu t'entraînes seul</b> · ta progression reste sur ce téléphone.</div>
+   <button class="btn p" id="joi">🏫 Rejoindre mon auto-école</button><button class="btn s" id="sav">💾 Créer un compte pour sauvegarder</button>
+   <button class="lnk" id="lgi">J'ai déjà un compte</button></div>` : ''}
+  ${S.cloud && !S.cloud.ecole ? `<div class="card acct"><div class="small"><b>🎯 Sans auto-école</b> · 📱 ${esc(S.cloud.tel)} · ${S.syncAt ? '✓ progression sauvegardée' : 'sauvegarde en attente'}</div>
+   <button class="btn p" id="joi">🏫 Rejoindre mon auto-école</button></div>` : ''}
+  ${S.cloud && S.cloud.ecole ? `<div class="card acct"><div class="small">🏫 <b>${esc(S.cloud.ecole.nom)}</b></div>
    <div class="small" style="margin-top:4px">👤 Moniteur : <b>${S.cloud.moniteur ? esc(S.cloud.moniteur.nom) : 'pas encore choisi'}</b> · <a href="#" id="chm">changer</a></div>
    <div class="small mute" style="margin-top:4px">📱 ${esc(S.cloud.tel)} · ${S.q.length ? '⏳ ' + S.q.length + ' résultat(s) en attente d\'envoi' : S.syncAt ? '✓ Synchronisé ' + fmt(dayNum(new Date(S.syncAt))) : 'pas encore synchronisé'}</div></div>` : ''}
   <div class="card"><div class="small">${S.name ? '<b>' + esc(S.name) + '</b> · ' : ''}Examen le <b>${fmt(S.exam)}</b> · <b>${S.min} min</b> par jour</div>
@@ -829,6 +853,10 @@ function prog() {
   <p class="small mute" style="text-align:center">Fonctionne sans internet · ${ALLK.length} panneaux · ${SN.length} séries</p>`;
   if ($('err')) $('err').onclick = () => errorsView(() => goTab('prog'));
   $('edit').onclick = () => onboarding(true);
+  const back = () => goTab('prog');
+  if ($('joi')) $('joi').onclick = () => compte(back, {mode: S.cloud ? 'join' : 'code', cancel: true});
+  if ($('sav')) $('sav').onclick = () => compte(back, {mode: 'solo', cancel: true});
+  if ($('lgi')) $('lgi').onclick = () => compte(back, {mode: 'login', cancel: true});
   if ($('chm')) $('chm').onclick = e => { e.preventDefault(); choisirMoniteur(); };
   if ($('logout')) $('logout').onclick = deconnexion;
   $('credits').onclick = creditsView;
