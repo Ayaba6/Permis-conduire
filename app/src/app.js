@@ -29,7 +29,7 @@ const fmt = n => { const d = fromNum(n); return JS[d.getDay()] + ' ' + d.getDate
 /* ================= État ================= */
 function defaults() {
   return {name: '', exam: null, min: 25, onb: false, tab: 'home', m: {}, learned: {}, days: {}, today: null,
-    ser: {}, exb: {}, serr: {}, dm: {}, dl: {}, hist: [], cloud: null, q: [], solo: false, timer: 10, exT: 5, exOrd: 'lig'};
+    ser: {}, exb: {}, serr: {}, dm: {}, dl: {}, cd: {}, hist: [], cloud: null, q: [], solo: false, timer: 10, exT: 5, exOrd: 'lig'};
 }
 function load() {
   let raw = null; try { raw = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
@@ -424,13 +424,14 @@ function home() {
    <button class="tile" id="t-exam"><span class="ic" style="background:var(--pri-soft)">📝</span><b>Examen blanc</b><span>40 diapos, fiche réponse</span></button>
    <button class="tile" id="t-err"><span class="ic" style="background:var(--ko-soft)">❌</span><b>Mes erreurs</b><span>${ec ? ec + ' à retravailler' : 'Aucune pour l\'instant'}</span></button>
    <button class="tile" id="t-learn"><span class="ic" style="background:var(--ok-soft)">📖</span><b>Tous les thèmes</b><span>${ORDER.length - remaining().length} / ${ORDER.length} vus</span></button>
-  </div>`;
+  </div><div style="margin-top:10px">${conduiteItem()}</div>`;
   V.querySelectorAll('.steps li').forEach(li => li.onclick = () => runStep(+li.dataset.i));
   $('go').onclick = () => allDone ? pause(() => goTab('home')) : runStep(nxt);
   $('t-pause').onclick = () => pause(() => goTab('home'));
   $('t-exam').onclick = () => goTab('exam');
   $('t-err').onclick = () => errorsView(() => goTab('home'));
   $('t-learn').onclick = () => goTab('learn');
+  $('b-cond').onclick = conduiteListe;
 }
 
 /* ================= Onglet Apprendre ================= */
@@ -439,6 +440,8 @@ function learn() {
   <h2>Les bases</h2>
   <button class="item" id="b-formes"><span class="badge">🔺</span><div class="bd"><div class="t">Le code des formes</div><div class="d">Forme + couleur = famille du panneau</div></div><span class="chev">›</span></button>
   <button class="item" id="b-pairs"><span class="badge">⚖️</span><div class="bd"><div class="t">Les pièges en paires</div><div class="d">6 paires de panneaux souvent confondus</div></div><span class="chev">›</span></button>
+  <h2>Passer au volant</h2>
+  ${conduiteItem()}
   <h2>Apprendre avec les diapos</h2>
   <div class="card small mute" style="margin-bottom:8px">Pour chaque diapo d'examen : les indices à repérer, la bonne réponse et l'astuce pour la retenir.</div>
   ${SN.map(s => { const A = (window.ANNO || {})[s], n = SER[s].length, seen = (S.dl && S.dl[s]) || 0;
@@ -452,6 +455,7 @@ function learn() {
   }).join('')}`;
   V.querySelectorAll('[data-b]').forEach(x => x.onclick = () => themeView(x.dataset.b, () => goTab('learn')));
   $('b-formes').onclick = formes;
+  $('b-cond').onclick = conduiteListe;
   V.querySelectorAll('[data-dl]').forEach(x => x.onclick = () => diapoLearn(x.dataset.dl, Math.min(((S.dl || {})[x.dataset.dl] || 0), SER[x.dataset.dl].length - 1)));
   $('b-pairs').onclick = pairs;
 }

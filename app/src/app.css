@@ -226,3 +226,18 @@ select.field{appearance:auto;background:var(--card)}
 .ecole{display:flex;gap:12px;align-items:center;background:var(--pri-soft);border-radius:16px;padding:12px 14px;margin-bottom:16px;font-size:1.6rem}
 .ecole b{display:block;font-size:1rem}.ecole span{font-size:.8rem;color:var(--mute)}
 .warn+.field,.onb .warn{margin:10px 0}
+/* créneau et conduite */
+.manoeuvre{padding:10px}
+.scene{display:block;width:100%;height:auto;max-height:52vh;border-radius:12px}
+.volant{display:flex;align-items:center;gap:10px;margin:10px 4px 4px}
+.volant svg{width:44px;height:44px;flex:0 0 auto;color:var(--ink)}
+.volant b{flex:1}
+.etape{min-height:112px;padding:4px}.etape b{font-size:1.05rem}.etape p{margin:4px 0 0}
+.manoeuvre>.lnk{display:block;margin:0 auto;padding:8px}
+.gd{display:flex;justify-content:space-between;align-items:center;font-size:.86rem;color:var(--mute);font-weight:600}
+.gd .lnk{margin:0;padding:10px}
+#br{width:100%;height:44px;accent-color:var(--pri);touch-action:none}
+.tenir{touch-action:none;user-select:none;-webkit-user-select:none;padding:20px 10px}
+.pas{margin:0;padding-left:22px}.pas li{padding:6px 0}.pas li::marker{font-weight:800;color:var(--pri)}
+.pas b{display:block}.pas span{color:var(--mute)}
+.errs{margin:0;padding-left:20px}.errs li{padding:4px 0}
