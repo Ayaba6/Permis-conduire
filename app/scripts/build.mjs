@@ -25,6 +25,9 @@ const grab = (name) => {
 };
 const B = grab('B'), SER = grab('SER');
 const SIGNS = path.join(ROOT, 'signs', 'out');
+// Images déjà converties, gardées d'une construction à l'autre (clé : image d'origine + réglages)
+const CACHE = path.join(ROOT, 'node_modules', '.cache', 'code-route');
+fs.mkdirSync(CACHE, { recursive: true });
 const done = new Map();
 let inBytes = 0, outBytes = 0, nSigns = 0;
 async function save(dataUri, pipeline) {
@@ -32,7 +35,13 @@ async function save(dataUri, pipeline) {
   const buf = Buffer.from(dataUri.split(',')[1], 'base64');
   const name = 'img/' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12) + '.webp';
   done.set(dataUri, name);
-  const webp = await pipeline(sharp(buf)).toBuffer();
+  const cached = path.join(CACHE, crypto.createHash('sha1').update(buf).update(String(pipeline)).update(sharp.versions.sharp || '').digest('hex') + '.webp');
+  let webp;
+  if (fs.existsSync(cached)) webp = fs.readFileSync(cached);
+  else {
+    webp = await pipeline(sharp(buf)).toBuffer();
+    fs.writeFileSync(cached + '.tmp', webp); fs.renameSync(cached + '.tmp', cached);
+  }
   fs.writeFileSync(path.join(OUT, name), webp);
   inBytes += buf.length; outBytes += webp.length;
   return name;

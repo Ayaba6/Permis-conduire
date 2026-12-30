@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "npm run build && npm run serve",
     "build": "node scripts/build.mjs",
     "serve": "npx http-server www -p 8080 -c-1",
     "android": "npx cap sync android",
