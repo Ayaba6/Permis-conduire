@@ -29,7 +29,7 @@ const fmt = n => { const d = fromNum(n); return JS[d.getDay()] + ' ' + d.getDate
 /* ================= État ================= */
 function defaults() {
   return {name: '', exam: null, min: 25, onb: false, tab: 'home', m: {}, learned: {}, days: {}, today: null,
-    ser: {}, exb: {}, serr: {}, dm: {}, dl: {}, cd: {}, hist: [], cloud: null, q: [], solo: false, timer: 10, exT: 5, exOrd: 'lig'};
+    ser: {}, exb: {}, serr: {}, dm: {}, dl: {}, cd: {}, cv: {}, voix: false, hist: [], cloud: null, q: [], solo: false, timer: 10, exT: 5, exOrd: 'lig'};
 }
 function load() {
   let raw = null; try { raw = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
